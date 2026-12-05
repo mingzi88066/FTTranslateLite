@@ -145,16 +145,19 @@ https://fanyi-api.baidu.com/api/trans/vip/translate
 
 ### GitHub Actions（推荐）
 
-推送到仓库后自动跑 `.github/workflows/build.yml`，产物在 Actions → Artifacts → `ft-translate-deb`。
+推送到仓库后自动跑 `.github/workflows/build.yml`（使用 `roothide/theos` + `THEOS_PACKAGE_SCHEME=roothide`），产物在 Actions → Artifacts → `ft-translate-deb-roothide`。
 
 ### 本地（macOS + Theos）
 
 ```bash
 export THEOS=~/theos
-make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
 ```
 
-产物：`packages/com.ft.translate.lite_1.0.0_iphoneos-arm64.deb`
+> 本地构建 roothide 包需要使用 `roothide/theos`（`git clone --recursive https://github.com/roothide/theos.git ~/theos`），官方 theos 无 roothide 方案。
+> 若要用官方 theos 构建无根包，改为 `THEOS_PACKAGE_SCHEME=rootless`。
+
+产物：`packages/com.ft.translate.lite_1.0.0_iphoneos-arm64.deb`（rootless）或 `iphoneos-arm64e`（roothide）。
 
 ## 四、安装
 
