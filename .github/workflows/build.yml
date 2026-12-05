@@ -11,28 +11,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Theos
-        env:
-          THEOS: ${{ runner.temp }}/theos
-        run: |
-          set -eux
-          brew install ldid xz || true
-          git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
-          git clone --depth 1 https://github.com/theos/sdks.git "$THEOS/sdks"
-          ls "$THEOS/sdks" | head -20
-          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
-          echo "$THEOS/bin" >> "$GITHUB_PATH"
+      # 使用社区验证的 action：自动克隆 roothide/theos + SDK + GNU make
+      - name: Prepare Theos (roothide)
+        uses: huami1314/theos-action@main
 
-      - name: Build package
+      - name: Build package (roothide)
         run: |
           set +e
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless > build.log 2>&1
+          rm -f packages/*.deb
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide -j2 > build.log 2>&1
           rc=$?
           echo "### build exit: $rc" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          tail -n 120 build.log >> "$GITHUB_STEP_SUMMARY"
+          tail -n 160 build.log >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          tail -n 120 build.log
+          tail -n 160 build.log
           exit $rc
 
       - name: Upload build log
@@ -41,11 +34,12 @@ jobs:
         with:
           name: build-log
           path: build.log
+          if-no-files-found: ignore
 
       - name: Upload deb
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: ft-translate-deb
+          name: ft-translate-deb-roothide
           path: packages/*.deb
           if-no-files-found: error
