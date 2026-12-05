@@ -99,6 +99,7 @@ static NSTimeInterval gSuppressUntil = 0;
     NSString *t = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!t.length) return;
     if (![FTConfig copyEnabled]) return;
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
 
     NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
     if ([FTConfig isBundleExcluded:bundleId]) return;
