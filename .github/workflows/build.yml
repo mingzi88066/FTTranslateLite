@@ -1,0 +1,38 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Theos
+        env:
+          THEOS: ${{ runner.temp }}/theos
+        run: |
+          set -e
+          brew install ldid || true
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          mkdir -p "$THEOS/sdks"
+          curl -fsSL https://github.com/theos/sdks/archive/refs/heads/master.tar.gz -o /tmp/sdks.tar.gz
+          mkdir -p /tmp/sdks && tar -xzf /tmp/sdks.tar.gz -C /tmp/sdks
+          cp -R /tmp/sdks/sdks-master/*.sdk "$THEOS/sdks/" || true
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          echo "$THEOS/bin" >> "$GITHUB_PATH"
+
+      - name: Build rootless / roothide compatible deb
+        run: |
+          set -e
+          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          ls -la packages
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ft-translate-deb
+          path: packages/*.deb
+          if-no-files-found: error

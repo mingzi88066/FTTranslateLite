@@ -1,0 +1,391 @@
+#import "FTPanelView.h"
+#import "FTTranslator.h"
+#import "FTConfig.h"
+#import <AVFoundation/AVFoundation.h>
+
+static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
+    return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
+                           green:((rgb >> 8) & 0xFF) / 255.0
+                            blue:(rgb & 0xFF) / 255.0
+                           alpha:alpha];
+}
+
+@interface FTPanelView () <UIGestureRecognizerDelegate>
++ (UIWindow *)keyWindow;
+@property (nonatomic, strong) UIView *header;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UIButton *closeButton;
+@property (nonatomic, strong) UILabel *originalCaption;
+@property (nonatomic, strong) UITextView *originalTextView;
+@property (nonatomic, strong) UILabel *translatedCaption;
+@property (nonatomic, strong) UITextView *translatedTextView;
+@property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@property (nonatomic, strong) NSMutableArray<UIButton *> *buttons;
+@property (nonatomic, strong) UILabel *toastLabel;
+@property (nonatomic, strong) AVSpeechSynthesizer *synth;
+@property (nonatomic, assign) CGPoint lastCenter;
+@property (nonatomic, copy) NSString *translatedText;
+@end
+
+@implementation FTPanelView
+
+- (instancetype)initWithText:(NSString *)text {
+    CGSize screen = [UIScreen mainScreen].bounds.size;
+    CGFloat w = MIN(screen.width - 28.0, 360.0);
+    CGFloat h = 428.0;
+    CGRect frame = CGRectMake((screen.width - w) / 2.0, (screen.height - h) / 2.0 - 20.0, w, h);
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+
+    _originalText = [text copy];
+    _buttons = [NSMutableArray array];
+
+    self.backgroundColor = FTHexColor(0x1C1C1E, 0.98);
+    self.layer.cornerRadius = 16.0;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.borderWidth = 0.5;
+    self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.14].CGColor;
+    self.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.layer.shadowOpacity = 0.45;
+    self.layer.shadowRadius = 22.0;
+    self.layer.shadowOffset = CGSizeMake(0, 10);
+
+    [self buildSubviews];
+    [self buildGestures];
+    [self loadTranslation];
+    return self;
+}
+
+#pragma mark - UI
+
+- (UILabel *)captionWithText:(NSString *)text {
+    UILabel *l = [[UILabel alloc] init];
+    l.text = text;
+    l.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+    l.textColor = [UIColor colorWithWhite:1.0 alpha:0.45];
+    return l;
+}
+
+- (UITextView *)textViewWithEditable:(BOOL)editable {
+    UITextView *tv = [[UITextView alloc] init];
+    tv.backgroundColor = FTHexColor(0x2C2C2E, 1.0);
+    tv.textColor = [UIColor whiteColor];
+    tv.font = [UIFont systemFontOfSize:14.0];
+    tv.layer.cornerRadius = 9.0;
+    tv.layer.cornerCurve = kCACornerCurveContinuous;
+    tv.textContainerInset = UIEdgeInsetsMake(7, 6, 7, 6);
+    tv.editable = editable;
+    tv.selectable = YES;
+    tv.scrollEnabled = YES;
+    tv.showsVerticalScrollIndicator = YES;
+    tv.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    tv.textContainer.lineFragmentPadding = 0;
+    return tv;
+}
+
+- (UIButton *)actionButtonWithTitle:(NSString *)title action:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    b.titleLabel.adjustsFontSizeToFitWidth = YES;
+    b.titleLabel.minimumScaleFactor = 0.8;
+    b.backgroundColor = FTHexColor(0x2C2C2E, 1.0);
+    b.layer.cornerRadius = 9.0;
+    b.layer.cornerCurve = kCACornerCurveContinuous;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:b];
+    [self.buttons addObject:b];
+    return b;
+}
+
+- (void)buildSubviews {
+    CGFloat w = self.bounds.size.width;
+
+    _header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 46)];
+    _header.backgroundColor = [UIColor clearColor];
+    [self addSubview:_header];
+
+    _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, w - 70, 46)];
+    _titleLabel.text = @"翻译";
+    _titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    _titleLabel.textColor = [UIColor whiteColor];
+    [_header addSubview:_titleLabel];
+
+    _closeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _closeButton.frame = CGRectMake(w - 44, 9, 30, 28);
+    [_closeButton setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
+    _closeButton.tintColor = [UIColor colorWithWhite:1.0 alpha:0.6];
+    [_closeButton addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [_header addSubview:_closeButton];
+
+    _originalCaption = [self captionWithText:@"原文"];
+    _originalCaption.frame = CGRectMake(16, 50, 100, 16);
+    [self addSubview:_originalCaption];
+
+    _originalTextView = [self textViewWithEditable:NO];
+    _originalTextView.frame = CGRectMake(14, 68, w - 28, 90);
+    _originalTextView.text = self.originalText ?: @"";
+    [self addSubview:_originalTextView];
+
+    _translatedCaption = [self captionWithText:@"译文"];
+    _translatedCaption.frame = CGRectMake(16, 166, 100, 16);
+    [self addSubview:_translatedCaption];
+
+    _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    _spinner.color = [UIColor colorWithWhite:1.0 alpha:0.6];
+    _spinner.frame = CGRectMake(w - 40, 162, 24, 24);
+    _spinner.hidesWhenStopped = YES;
+    [self addSubview:_spinner];
+
+    _translatedTextView = [self textViewWithEditable:NO];
+    _translatedTextView.frame = CGRectMake(14, 184, w - 28, 104);
+    _translatedTextView.text = @"翻译中…";
+    _translatedTextView.textColor = [UIColor colorWithWhite:1.0 alpha:0.45];
+    [self addSubview:_translatedTextView];
+
+    CGFloat margin = 14.0;
+    CGFloat gap = 8.0;
+    CGFloat bw = (w - margin * 2 - gap * 2) / 3.0;
+    CGFloat by = 300.0;
+
+    NSArray *titles = @[@"复制原文", @"复制译文", @"朗读",
+                        @"浏览器", @"导航", @"Filza"];
+    NSArray *sels = @[NSStringFromSelector(@selector(copyOriginal)),
+                      NSStringFromSelector(@selector(copyTranslated)),
+                      NSStringFromSelector(@selector(speakText)),
+                      NSStringFromSelector(@selector(openBrowser)),
+                      NSStringFromSelector(@selector(openMaps)),
+                      NSStringFromSelector(@selector(openFilza))];
+    for (int i = 0; i < titles.count; i++) {
+        int row = i / 3, col = i % 3;
+        UIButton *b = [self actionButtonWithTitle:titles[i]
+                                           action:NSSelectorFromString(sels[i])];
+        b.frame = CGRectMake(margin + col * (bw + gap), by + row * 48.0, bw, 40.0);
+    }
+
+    _toastLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, self.bounds.size.height - 30, w, 20)];
+    _toastLabel.textAlignment = NSTextAlignmentCenter;
+    _toastLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+    _toastLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    _toastLabel.text = @"长按标题可拖动 · 双指捏合缩放";
+    [self addSubview:_toastLabel];
+}
+
+- (void)buildGestures {
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
+    [_header addGestureRecognizer:pan];
+
+    UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(handlePinch:)];
+    pinch.delegate = self;
+    [self addGestureRecognizer:pinch];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+    if ([g isKindOfClass:[UIPinchGestureRecognizer class]]) {
+        return ![touch.view isKindOfClass:[UITextView class]];
+    }
+    return YES;
+}
+
+- (void)handlePan:(UIPanGestureRecognizer *)g {
+    CGPoint p = [g translationInView:self.superview];
+    CGPoint c = self.center;
+    self.center = CGPointMake(c.x + p.x, c.y + p.y);
+    [g setTranslation:CGPointZero inView:self.superview];
+
+    if (g.state == UIGestureRecognizerStateEnded) {
+        // 控制在屏幕内
+        CGRect superBounds = self.superview.bounds;
+        CGRect f = self.frame;
+        CGFloat minX = f.size.width / 2, maxX = superBounds.size.width - f.size.width / 2;
+        CGFloat minY = f.size.height / 2, maxY = superBounds.size.height - f.size.height / 2;
+        self.center = CGPointMake(MIN(MAX(self.center.x, minX), MAX(minX, maxX)),
+                                  MIN(MAX(self.center.y, minY), MAX(minY, maxY)));
+    }
+}
+
+- (void)handlePinch:(UIPinchGestureRecognizer *)g {
+    CGFloat s = self.transform.a * g.scale;
+    s = MIN(MAX(s, 0.72), 1.5);
+    self.transform = CGAffineTransformMakeScale(s, s);
+    g.scale = 1.0;
+}
+
+#pragma mark - 展示 / 关闭
+
+- (void)show {
+    UIWindow *window = [self.class keyWindow];
+    if (!window) return;
+    [window addSubview:self];
+    self.alpha = 0;
+    self.transform = CGAffineTransformMakeScale(0.94, 0.94);
+    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self.alpha = 1;
+        self.transform = CGAffineTransformIdentity;
+    } completion:nil];
+}
+
++ (UIWindow *)keyWindow {
+    UIApplication *app = [UIApplication sharedApplication];
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in app.connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            UIWindowScene *ws = (UIWindowScene *)scene;
+            if (ws.activationState != UISceneActivationStateForegroundActive) continue;
+            for (UIWindow *w in ws.windows) {
+                if (w.isKeyWindow) return w;
+            }
+        }
+        for (UIScene *scene in app.connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+                if (w.isKeyWindow) return w;
+            }
+        }
+    }
+    return app.windows.firstObject;
+}
+
+- (void)closeTapped {
+    [self dismiss];
+}
+
+- (void)dismiss {
+    [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+    [UIView animateWithDuration:0.18 animations:^{
+        self.alpha = 0;
+        self.transform = CGAffineTransformMakeScale(0.94, 0.94);
+    } completion:^(BOOL finished) {
+        [self removeFromSuperview];
+    }];
+}
+
+#pragma mark - 翻译
+
+- (void)loadTranslation {
+    if (![FTConfig autoTranslate]) {
+        self.translatedTextView.text = @"（未开启自动翻译）";
+        return;
+    }
+    [self.spinner startAnimating];
+    __weak typeof(self) weakSelf = self;
+    [FTTranslator translate:self.originalText completion:^(NSString *translated, NSError *error) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        [self.spinner stopAnimating];
+        if (translated.length) {
+            self.translatedText = translated;
+            self.translatedTextView.textColor = [UIColor whiteColor];
+            self.translatedTextView.text = translated;
+        } else {
+            self.translatedText = nil;
+            self.translatedTextView.textColor = FTHexColor(0xFF6B6B, 1.0);
+            self.translatedTextView.text = error.localizedDescription ?: @"翻译失败";
+        }
+    }];
+}
+
+#pragma mark - 按钮动作
+
+- (void)toast:(NSString *)text {
+    self.toastLabel.text = text;
+    self.toastLabel.textColor = FTHexColor(0x34C759, 1.0);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        self.toastLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+        self.toastLabel.text = @"长按标题可拖动 · 双指捏合缩放";
+    });
+}
+
+- (void)copyOriginal {
+    [UIPasteboard generalPasteboard].string = self.originalText ?: @"";
+    [self toast:@"已复制原文"];
+}
+
+- (void)copyTranslated {
+    NSString *t = self.translatedText;
+    if (!t.length) {
+        [self toast:@"暂无译文"];
+        return;
+    }
+    [UIPasteboard generalPasteboard].string = t;
+    [self toast:@"已复制译文"];
+}
+
+- (void)speakText {
+    NSString *t = self.translatedText.length ? self.translatedText : self.originalText;
+    if (!t.length) return;
+    if (!self.synth) self.synth = [[AVSpeechSynthesizer alloc] init];
+    if (self.synth.isSpeaking) {
+        [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+        [self toast:@"已停止朗读"];
+        return;
+    }
+    AVSpeechUtterance *u = [AVSpeechUtterance speechUtteranceWithString:t];
+    u.voice = [AVSpeechSynthesisVoice voiceWithLanguage:[FTTranslator isChineseText:t] ? @"zh-CN" : @"en-US"];
+    u.rate = 0.5;
+    [self.synth speakUtterance:u];
+    [self toast:@"朗读中…"];
+}
+
+- (NSString *)trimmedOriginal {
+    return [self.originalText stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+}
+
+- (void)openURLString:(NSString *)str {
+    NSURL *url = [NSURL URLWithString:str];
+    if (!url) return;
+    UIApplication *app = [UIApplication sharedApplication];
+    [app openURL:url options:@{} completionHandler:nil];
+}
+
+- (NSString *)encoded:(NSString *)s {
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+                               @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"];
+    return [s stringByAddingPercentEncodingWithAllowedCharacters:allowed] ?: @"";
+}
+
+- (void)openBrowser {
+    NSString *text = [self trimmedOriginal];
+    if (!text.length) return;
+    NSString *lower = text.lowercaseString;
+    if ([lower hasPrefix:@"http://"] || [lower hasPrefix:@"https://"]) {
+        [self openURLString:text];
+        return;
+    }
+    [self openURLString:[NSString stringWithFormat:@"https://www.baidu.com/s?word=%@", [self encoded:text]]];
+}
+
+- (void)openMaps {
+    NSString *text = [self trimmedOriginal];
+    if (!text.length) return;
+    NSString *q = [self encoded:text];
+    NSURL *apple = [NSURL URLWithString:[NSString stringWithFormat:@"maps://maps.apple.com/?q=%@", q]];
+    if (apple) {
+        [[UIApplication sharedApplication] openURL:apple options:@{} completionHandler:^(BOOL ok) {
+            if (!ok) {
+                [self openURLString:[NSString stringWithFormat:@"https://maps.apple.com/?q=%@", q]];
+            }
+        }];
+    }
+}
+
+- (void)openFilza {
+    NSString *text = [self trimmedOriginal];
+    NSString *urlStr = @"filza:///var/mobile/Documents/";
+    if ([text hasPrefix:@"/"]) {
+        urlStr = [@"filza://" stringByAppendingString:text];
+    }
+    NSURL *url = [NSURL URLWithString:urlStr];
+    [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:^(BOOL ok) {
+        if (!ok) {
+            [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"filza://"]
+                                               options:@{}
+                                     completionHandler:nil];
+        }
+    }];
+}
+
+@end
