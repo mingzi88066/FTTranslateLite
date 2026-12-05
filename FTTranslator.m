@@ -104,7 +104,8 @@ static NSString *FTMD5(NSString *s) {
         return;
     }
 
-    [[[self shared] session] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+    NSURLSessionDataTask *task = [[[self shared] session] dataTaskWithURL:url
+                                                       completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (err) {
                 if (completion) completion(nil, err);
@@ -143,7 +144,8 @@ static NSString *FTMD5(NSString *s) {
                                        [NSError errorWithDomain:@"FTTranslate" code:-7
                                                        userInfo:@{NSLocalizedDescriptionKey: @"翻译结果为空"}]);
         });
-    }] resume];
+    }];
+    [task resume];
 }
 
 #pragma mark - 免费接口（未配置 key 时的兜底，无需任何密钥）
@@ -159,7 +161,8 @@ static NSString *FTMD5(NSString *s) {
                                                         userInfo:@{NSLocalizedDescriptionKey: @"翻译请求生成失败"}]);
         return;
     }
-    [[[self shared] session] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+    NSURLSessionDataTask *task = [[[self shared] session] dataTaskWithURL:url
+                                                       completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (err) {
                 if (completion) completion(nil, err);
@@ -185,7 +188,8 @@ static NSString *FTMD5(NSString *s) {
                                        [NSError errorWithDomain:@"FTTranslate" code:-10
                                                        userInfo:@{NSLocalizedDescriptionKey: @"翻译结果为空"}]);
         });
-    }] resume];
+    }];
+    [task resume];
 }
 
 @end
