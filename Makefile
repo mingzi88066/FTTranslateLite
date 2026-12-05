@@ -16,8 +16,10 @@ BUNDLE_NAME = FTTranslatePrefs
 FTTranslatePrefs_FILES = prefs/FTRootListController.m
 FTTranslatePrefs_INSTALL_PATH = /Library/PreferenceBundles
 FTTranslatePrefs_FRAMEWORKS = UIKit
-FTTranslatePrefs_PRIVATE_FRAMEWORKS = Preferences
-FTTranslatePrefs_CFLAGS = -fobjc-arc
+# roothide SDK 无 Preferences.framework 二进制：运行时由 PreferenceLoader 提供 PSListController
+# 因此用本地最小头声明 + dynamic_lookup，链接期不要求解析该框架的符号
+FTTranslatePrefs_CFLAGS = -fobjc-arc -I$(THEOS_PROJECT_DIR)/prefs
+FTTranslatePrefs_LDFLAGS = -undefined dynamic_lookup
 FTTranslatePrefs_RESOURCE_DIRS = prefs/Resources
 include $(THEOS_MAKE_PATH)/bundle.mk
 
