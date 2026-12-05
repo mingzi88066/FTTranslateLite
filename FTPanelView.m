@@ -2,6 +2,7 @@
 #import "FTTranslator.h"
 #import "FTConfig.h"
 #import <AVFoundation/AVFoundation.h>
+#import <QuartzCore/QuartzCore.h>
 
 static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
     return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
