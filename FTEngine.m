@@ -34,15 +34,25 @@ static NSTimeInterval gSuppressUntil = 0;
     return NO;
 }
 
++ (BOOL)isInControl:(UIView *)view {
+    UIView *v = view.superview;
+    while (v) {
+        if ([v isKindOfClass:[UIControl class]]) return YES;
+        v = v.superview;
+    }
+    return NO;
+}
+
 + (void)attachLongPressToView:(UIView *)view {
     if (![view isKindOfClass:[UILabel class]]) return;
     if (![FTConfig copyEnabled]) return;
-    if ([self isInPanel:view] || [self isInCell:view]) return;
+    if ([self isInPanel:view]) return;
+    if ([self isInControl:view]) return; // 不碰按钮的 titleLabel，避免吞掉点击
+
+    NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
+    if (![FTConfig isBundleAllowed:bundleId]) return;
 
     UILabel *label = (UILabel *)view;
-    NSString *text = label.text;
-    if (!text.length || text.length > 4000) return;
-    if ([text isEqualToString:@"按住 说话"] || [text isEqualToString:@"提出问题"]) return;
 
     for (UIGestureRecognizer *g in label.gestureRecognizers) {
         if ([g isKindOfClass:[UILongPressGestureRecognizer class]] &&
@@ -78,7 +88,8 @@ static NSTimeInterval gSuppressUntil = 0;
         text = ((UITextField *)view).text;
     }
     text = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (!text.length) return;
+    if (!text.length || text.length > 4000) return;
+    if ([text isEqualToString:@"按住 说话"] || [text isEqualToString:@"提出问题"]) return;
 
     [self setPasteboardSuppressed:YES];
     [UIPasteboard generalPasteboard].string = text;
@@ -102,7 +113,7 @@ static NSTimeInterval gSuppressUntil = 0;
     if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
 
     NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
-    if ([FTConfig isBundleExcluded:bundleId]) return;
+    if (![FTConfig isBundleAllowed:bundleId]) return;
 
     if (gPanel && gLastShownText && [gLastShownText isEqualToString:t] && gPanel.superview) {
         return;
@@ -121,7 +132,7 @@ static NSTimeInterval gSuppressUntil = 0;
     if (CACurrentMediaTime() < gSuppressUntil) return;
 
     NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
-    if ([FTConfig isBundleExcluded:bundleId]) return;
+    if (![FTConfig isBundleAllowed:bundleId]) return;
 
     UIPasteboard *pb = [UIPasteboard generalPasteboard];
     if (pb.changeCount == gLastChangeCount) return;

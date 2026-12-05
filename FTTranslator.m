@@ -67,8 +67,26 @@ static NSString *FTMD5(NSString *s) {
         return;
     }
 
+    NSString *service = [FTConfig service];
     NSString *appId = [FTConfig baiduAppId];
     NSString *key = [FTConfig baiduKey];
+
+    if ([service isEqualToString:@"baidu"]) {
+        if (appId.length && key.length) {
+            [self baiduTranslate:trimmed appId:appId key:key completion:completion];
+        } else if (completion) {
+            completion(nil, [NSError errorWithDomain:@"FTTranslate"
+                                               code:-11
+                                           userInfo:@{NSLocalizedDescriptionKey: @"已选择百度接口，请先填写百度id与key"}]);
+        }
+        return;
+    }
+    if ([service isEqualToString:@"google"]) {
+        [self googleTranslate:trimmed completion:completion];
+        return;
+    }
+
+    // auto：填了百度 id/key 走百度，否则走免费接口
     if (appId.length && key.length) {
         [self baiduTranslate:trimmed appId:appId key:key completion:completion];
     } else {

@@ -13,6 +13,10 @@
 + (NSString *)baiduAppId; // 百度id
 + (NSString *)baiduKey;   // 百度key
 
-+ (BOOL)isBundleExcluded:(NSString *)bundleId;
++ (NSString *)appMode;    // all / whitelist / blacklist
++ (NSString *)service;    // auto / baidu / google
++ (NSArray<NSString *> *)bundleListForKey:(NSString *)key;
+
++ (BOOL)isBundleAllowed:(NSString *)bundleId;
 
 @end

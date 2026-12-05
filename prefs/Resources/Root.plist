@@ -68,7 +68,31 @@
 			<key>label</key>
 			<string>翻译接口</string>
 			<key>footerText</key>
-			<string>填写百度翻译开放平台的 APPID 与密钥即走百度翻译接口（与原插件一致）；留空则自动使用免密钥的备用接口。</string>
+			<string>选择翻译使用的接口。自动：填了百度 id/key 就走百度，否则走免密钥接口；百度：必须填写下方 APPID 与密钥。</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>label</key>
+			<string>翻译接口</string>
+			<key>key</key>
+			<string>翻译接口</string>
+			<key>default</key>
+			<string>auto</string>
+			<key>defaults</key>
+			<string>cn.llld.fyllldprefs</string>
+			<key>titles</key>
+			<array>
+				<string>自动（推荐）</string>
+				<string>百度翻译</string>
+				<string>Google 翻译</string>
+			</array>
+			<key>values</key>
+			<array>
+				<string>auto</string>
+				<string>baidu</string>
+				<string>google</string>
+			</array>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -98,9 +122,55 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>过滤</string>
+			<string>生效应用</string>
 			<key>footerText</key>
-			<string>不生效的 App Bundle ID，多个用逗号分隔，例如 com.tencent.xin,com.apple.mobilesafari</string>
+			<string>控制插件在哪些 App 内生效。选「仅指定应用」时只对白名单内的 App 生效；选「排除应用」时对黑名单内的 App 不生效。填 Bundle ID，多个用逗号分隔。</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSMultiValueSpecifier</string>
+			<key>label</key>
+			<string>生效模式</string>
+			<key>key</key>
+			<string>生效模式</string>
+			<key>default</key>
+			<string>all</string>
+			<key>defaults</key>
+			<string>cn.llld.fyllldprefs</string>
+			<key>titles</key>
+			<array>
+				<string>所有应用（默认）</string>
+				<string>仅指定应用生效</string>
+				<string>排除指定应用</string>
+			</array>
+			<key>values</key>
+			<array>
+				<string>all</string>
+				<string>whitelist</string>
+				<string>blacklist</string>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>label</key>
+			<string>白名单应用</string>
+			<key>key</key>
+			<string>白名单应用</string>
+			<key>default</key>
+			<string></string>
+			<key>defaults</key>
+			<string>cn.llld.fyllldprefs</string>
+			<key>placeholder</key>
+			<string>com.tencent.xin,com.ss.iphone.ugc.Aweme</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>黑名单（排除应用时生效）</string>
+			<key>footerText</key>
+			<string>生效模式选「排除指定应用」时，以下 App 内插件不生效，例如 com.apple.mobilesafari</string>
 		</dict>
 		<dict>
 			<key>cell</key>

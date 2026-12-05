@@ -23,6 +23,7 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) NSMutableArray<UIButton *> *buttons;
 @property (nonatomic, strong) UILabel *toastLabel;
+@property (nonatomic, strong) UIView *backdrop;
 @property (nonatomic, strong) AVSpeechSynthesizer *synth;
 @property (nonatomic, assign) CGPoint lastCenter;
 @property (nonatomic, copy) NSString *translatedText;
@@ -218,6 +219,16 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
 - (void)show {
     UIWindow *window = [self.class keyWindow];
     if (!window) return;
+
+    // 背景捕获层：轻点弹窗外任意位置即隐藏
+    _backdrop = [[UIView alloc] initWithFrame:window.bounds];
+    _backdrop.backgroundColor = [UIColor clearColor];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                          action:@selector(closeTapped)];
+    tap.cancelsTouchesInView = NO;
+    [_backdrop addGestureRecognizer:tap];
+    [window addSubview:_backdrop];
+
     [window addSubview:self];
     self.alpha = 0;
     self.transform = CGAffineTransformMakeScale(0.94, 0.94);
@@ -254,6 +265,8 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
 
 - (void)dismiss {
     [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+    [_backdrop removeFromSuperview];
+    _backdrop = nil;
     [UIView animateWithDuration:0.18 animations:^{
         self.alpha = 0;
         self.transform = CGAffineTransformMakeScale(0.94, 0.94);

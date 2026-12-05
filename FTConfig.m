@@ -84,21 +84,51 @@ static NSString *const kPrefsPathJB = @"/var/jb/var/mobile/Library/Preferences/c
     return [self stringForKey:@"百度key" defaultValue:@""];
 }
 
-+ (BOOL)isBundleExcluded:(NSString *)bundleId {
-    if (!bundleId.length) return NO;
-    NSString *filter = [self stringForKey:@"文字复制过滤" defaultValue:@""];
-    if (!filter.length) return NO;
-    NSCharacterSet *sep = [NSCharacterSet characterSetWithCharactersInString:@",，"];
-    NSArray *items = [filter componentsSeparatedByCharactersInSet:sep];
-    for (NSString *item in items) {
++ (NSString *)appMode {
+    NSString *s = [self stringForKey:@"生效模式" defaultValue:@"all"];
+    if ([s isEqualToString:@"whitelist"] || [s isEqualToString:@"blacklist"]) return s;
+    return @"all";
+}
+
++ (NSString *)service {
+    NSString *s = [self stringForKey:@"翻译接口" defaultValue:@"auto"];
+    if ([s isEqualToString:@"baidu"] || [s isEqualToString:@"google"]) return s;
+    return @"auto";
+}
+
++ (NSArray<NSString *> *)bundleListForKey:(NSString *)key {
+    NSString *filter = [self stringForKey:key defaultValue:@""];
+    if (!filter.length) return @[];
+    NSCharacterSet *sep = [NSCharacterSet characterSetWithCharactersInString:@",，\n"];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *item in [filter componentsSeparatedByCharactersInSet:sep]) {
         NSString *t = [item stringByTrimmingCharactersInSet:
                        [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (t.length && ([t isEqualToString:bundleId] ||
-                         (bundleId.length > t.length && [bundleId hasPrefix:t]))) {
-            return YES;
-        }
+        if (t.length) [out addObject:t.lowercaseString];
     }
-    return NO;
+    return out;
+}
+
++ (BOOL)isBundleAllowed:(NSString *)bundleId {
+    NSString *bid = (bundleId ?: @"").lowercaseString;
+
+    NSString *mode = [self appMode];
+    if ([mode isEqualToString:@"whitelist"]) {
+        if (!bid.length) return NO;
+        for (NSString *t in [self bundleListForKey:@"白名单应用"]) {
+            if ([bid isEqualToString:t] || [bid hasPrefix:[t stringByAppendingString:@"."]]) return YES;
+        }
+        return NO;
+    }
+
+    if ([mode isEqualToString:@"blacklist"]) {
+        for (NSString *t in [self bundleListForKey:@"文字复制过滤"]) {
+            if ([bid isEqualToString:t] || [bid hasPrefix:[t stringByAppendingString:@"."]]) return NO;
+        }
+        return YES;
+    }
+
+    return YES;
 }
 
 @end
