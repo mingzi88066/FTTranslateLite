@@ -429,19 +429,18 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
     if (!text.length) return;
     NSString *q = [self encoded:text];
 
-    // 候选顺序（官方 URI API：https://lbs.amap.com/api/amap-mobile/guide/ios/route）：
-    // 1) path 路线规划：带目的地名称，高德会直接进入"选路线 → 开始导航"页
-    // 2) poi  地点搜索：落在目的地详情页，可点"导航"
-    // 3) keywordNavi 关键字直达导航（兼容旧版本高德）
-    // 注意：不要加入 Android 的 amapuri:// scheme —— 高德 iOS 端不认识它，
-    // 连发多个 scheme 时高德启动后收到的是这个无效 URL，最终就停在首页。
+    // 只做"路线规划"，不直接开始导航（官方 URI API：
+    // https://lbs.amap.com/api/amap-mobile/guide/ios/route）：
+    // 1) path  路线规划：落在"起点 → 目的地"的选路页，由用户自己点开始导航
+    // 2) poi   地点搜索：目的地详情页（path 不可用时的兜底）
+    // 3) Apple 地图兜底
+    // 注意：不要用 keywordNavi / navi（会直接开始导航），也不要加入 Android 的
+    // amapuri:// scheme —— 高德 iOS 端不认识它，收到后只会停在首页。
     NSArray<NSString *> *cands = @[
         [NSString stringWithFormat:
             @"iosamap://path?sourceApplication=FTNavTranslate&dname=%@&dev=0&t=0", q],
         [NSString stringWithFormat:
             @"iosamap://poi?sourceApplication=FTNavTranslate&name=%@&keywords=%@&dev=0", q, q],
-        [NSString stringWithFormat:
-            @"iosamap://keywordNavi?sourceApplication=FTNavTranslate&keyword=%@&style=2", q],
     ];
     [self tryMapsCandidates:cands at:0 query:q];
 }
