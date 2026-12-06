@@ -165,10 +165,10 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
 
 #pragma mark - 控制器
 
-@interface FTRootListController () <UISearchResultsUpdating>
+@interface FTRootListController () <UISearchBarDelegate>
 @property (nonatomic, strong) NSArray<NSDictionary<NSString *, id> *> *apps;
 @property (nonatomic, strong) NSArray<NSString *> *appBundleIds;
-@property (nonatomic, strong) UISearchController *searchController;
+@property (nonatomic, strong) UISearchBar *searchBar;
 @property (nonatomic, strong) NSArray *baseSpecifiers;   // plist 定义的固定项
 @property (nonatomic, strong) NSArray *appGroupSpec;     // 「生效应用」分组头
 @property (nonatomic, strong) NSArray *allAppSpecifiers; // 全部 App 开关 specifier
@@ -283,27 +283,61 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
     [self reloadSpecifiers];
 }
 
-- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
-    self.currentQuery = searchController.searchBar.text ?: @"";
-    [self applySearchFilter];
-}
-
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"FT 翻译导航 Pro";
     [self buildBatchBarButton];
+    [self setupSearchBar];
+}
 
-    // 导航栏搜索框：搜索生效应用列表里的 App
-    if (@available(iOS 11.0, *)) {
-        UISearchController *sc = [[UISearchController alloc] initWithSearchResultsController:nil];
-        sc.searchResultsUpdater = self;
-        sc.obscuresBackgroundDuringPresentation = NO;
-        sc.searchBar.placeholder = @"搜索应用名称或 Bundle ID";
-        self.navigationItem.searchController = sc;
-        self.navigationItem.hidesSearchBarWhenScrolling = NO;
-        self.definesPresentationContext = YES;
-        self.searchController = sc;
+// 自建 UISearchBar：不依赖 UISearchController 的 presentation 机制
+// （libprefs 容器里其 resultsUpdater 回调不可靠），直接用 searchBarDelegate。
+- (void)setupSearchBar {
+    UISearchBar *sb = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, 0, 44.0)];
+    sb.placeholder = @"搜索应用名称或 Bundle ID";
+    sb.delegate = self;
+    sb.showsCancelButton = NO;
+    sb.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.searchBar = sb;
+
+    // 首选：挂在 libprefs 管理的表格头部；取不到则退回导航标题位
+    UITableView *tv = nil;
+    @try {
+        if ([self respondsToSelector:@selector(tableView)]) {
+            id t = [self performSelector:@selector(tableView)];
+            if ([t isKindOfClass:[UITableView class]]) tv = t;
+        }
+        if (![tv isKindOfClass:[UITableView class]]) {
+            id t = [self valueForKey:@"_tableView"];
+            if ([t isKindOfClass:[UITableView class]]) tv = t;
+        }
+    } @catch (NSException *e) { tv = nil; }
+
+    if (tv) {
+        sb.frame = CGRectMake(0, 0, tv.bounds.size.width ?: self.view.bounds.size.width, 44.0);
+        sb.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        tv.tableHeaderView = sb;
+    } else {
+        self.navigationItem.titleView = sb;
     }
+}
+
+#pragma mark - UISearchBarDelegate
+
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    self.currentQuery = searchText ?: @"";
+    [self applySearchFilter];
+}
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
+    [searchBar resignFirstResponder];
+}
+
+- (void)searchBarCancelButtonClicked:(UISearchBar *)searchBar {
+    searchBar.text = @"";
+    self.currentQuery = @"";
+    [self applySearchFilter];
+    [searchBar resignFirstResponder];
 }
 
 // 导航栏「批量」菜单：全开 / 全关 / 重新加载
