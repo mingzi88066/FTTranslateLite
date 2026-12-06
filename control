@@ -1,6 +1,6 @@
 Package: com.ft.navtranslate.pro
 Name: FT 翻译导航 Pro
-Version: 2.2.0
+Version: 2.3.0
 Architecture: iphoneos-arm64
 Description: 长按文字复制即弹出翻译悬浮窗：可复制原文、复制译文、朗读、一键浏览器搜索、一键地图导航、一键打开 Filza。支持无根/隐根（roothide）环境。
 Maintainer: mingzi88066
