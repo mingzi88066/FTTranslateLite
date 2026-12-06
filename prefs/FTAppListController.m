@@ -224,6 +224,20 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
 
 @implementation FTAppListController
 
+// 明确告知 libprefs 本控制器对应的 plist（非空 specifier 数组，
+// 避免其内部数据源在 specifier 数组为空时越界崩溃 / failed to load plist 警告）
+- (NSString *)plistName {
+    return @"FTAppListController";
+}
+
+// 移除 libprefs 自建的 specifier 表格：它会拦截点击事件（controllerForSpecifier:），
+// 我们的自绘表格必须独占本页视图。
+- (void)ft_removeNativeTables {
+    for (UIView *v in [self.view.subviews copy]) {
+        if ([v isKindOfClass:[UITableView class]] && v != self.ftTable) [v removeFromSuperview];
+    }
+}
+
 - (NSDictionary *)loadStates {
     CFStringRef domain = (__bridge CFStringRef)kPrefsDomain;
     CFPropertyListRef raw = CFPreferencesCopyAppValue((__bridge CFStringRef)kAppStatesKey, domain);
@@ -250,6 +264,8 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"应用开关";
+    self.view.backgroundColor = [UIColor systemBackgroundColor];
+    [self ft_removeNativeTables];
 
     _states = [[self loadStates] mutableCopy] ?: [NSMutableDictionary dictionary];
     _allApps = @[];
@@ -325,6 +341,7 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
 
     UIView *container = [[UIView alloc] init];
     container.hidden = YES;
+    container.backgroundColor = [UIColor systemBackgroundColor];
     self.emptyTitleLabel = title;
     self.diagTextView = diag;
     self.retryButton = retry;
@@ -363,6 +380,7 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self ft_removeNativeTables];
     self.states = [[self loadStates] mutableCopy] ?: [NSMutableDictionary dictionary];
     [self.ftTable reloadData];
 }
