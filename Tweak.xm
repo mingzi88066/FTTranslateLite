@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#include <string.h>
 #import "FTEngine.h"
 #import "FTConfig.h"
 
@@ -55,6 +56,20 @@ static void FTReplaceAllowInvalidate(CFNotificationCenterRef center, void *obser
         if (repl.length) final = repl;
     }
     %orig(final);
+}
+
+%end
+
+// SwiftUI 的文本由 DisplayList.CGDrawingView 直接绘制，不是 UILabel。
+// 在这些视图出现时挂长按手势，文字由 FTEngine 通过无障碍标签提取。
+%hook UIView
+
+- (void)didMoveToSuperview {
+    %orig;
+    const char *n = object_getClassName(self);
+    if (n && (strstr(n, "CGDrawingView") || (strstr(n, "SwiftUI") && strstr(n, "Drawing")))) {
+        [FTEngine attachLongPressToView:self];
+    }
 }
 
 %end

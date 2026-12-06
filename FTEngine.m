@@ -3,6 +3,7 @@
 #import "FTPanelView.h"
 #import <AudioToolbox/AudioToolbox.h>
 #import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
 
 static __weak FTPanelView *gPanel = nil;
 static NSString *gLastShownText = nil;
@@ -43,11 +44,83 @@ static NSTimeInterval gSuppressUntil = 0;
     return NO;
 }
 
+// 是否是需要长按翻译的"文本类视图"。
+// 普通 App 用 UILabel；SwiftUI 用 DisplayList.CGDrawingView 直接绘制文本（无 text 属性），
+// 需要单独识别。UITextView/UITextField 交给系统编辑菜单，不在这里挂。
++ (BOOL)isTextLikeView:(UIView *)view {
+    if (!view) return NO;
+    if ([view isKindOfClass:[UILabel class]]) return YES;
+    if ([view isKindOfClass:[UITextView class]] ||
+        [view isKindOfClass:[UITextField class]]) return NO;
+
+    const char *n = object_getClassName(view);
+    if (!n) return NO;
+    // 例：_TtCO7SwiftUI11DisplayList11ViewUpdater8Platform13CGDrawingView
+    if (strstr(n, "CGDrawingView")) return YES;
+    if (strstr(n, "SwiftUI") && strstr(n, "Drawing")) return YES;
+    return NO;
+}
+
+// 从视图提取可翻译文本。SwiftUI 文本没有 text，优先取无障碍标签；
+// 单个绘制视图拿不到时，向上找所在 cell/hosting 视图的整行无障碍文本。
++ (NSString *)textForView:(UIView *)view depth:(NSInteger)depth {
+    if (!view || depth > 3) return nil;
+
+    if ([view isKindOfClass:[UILabel class]]) {
+        NSString *t = ((UILabel *)view).text;
+        if (t.length) return t;
+    } else if ([view isKindOfClass:[UIButton class]]) {
+        NSString *t = ((UIButton *)view).titleLabel.text;
+        if (t.length) return t;
+    } else if ([view isKindOfClass:[UITextView class]]) {
+        NSString *t = ((UITextView *)view).text;
+        if (t.length) return t;
+    } else if ([view isKindOfClass:[UITextField class]]) {
+        NSString *t = ((UITextField *)view).text;
+        if (t.length) return t;
+    }
+
+    // SwiftUI 等：先取自身无障碍文本
+    NSString *a = nil;
+    @try { a = view.accessibilityLabel; } @catch (NSException *e) {}
+    if (a.length) return a;
+    @try { a = view.accessibilityValue; } @catch (NSException *e) {}
+    if (a.length) return a;
+
+    // 向上找 cell / hosting / row 的整行无障碍文本
+    UIView *v = view.superview;
+    NSInteger d = 0;
+    while (v && d < 10) {
+        NSString *cls = NSStringFromClass([v class]);
+        if ([cls containsString:@"Cell"] ||
+            [cls containsString:@"Hosting"] ||
+            [cls containsString:@"Row"]) {
+            NSString *t = nil;
+            @try { t = v.accessibilityLabel; } @catch (NSException *e) {}
+            if (t.length) return t;
+        }
+        v = v.superview;
+        d++;
+    }
+
+    // 兜底：子视图里找 UILabel 文本
+    for (UIView *sub in view.subviews) {
+        NSString *t = [self textForView:sub depth:depth + 1];
+        if (t.length) return t;
+    }
+    return nil;
+}
+
++ (NSString *)textForView:(UIView *)view {
+    return [self textForView:view depth:0];
+}
+
 + (void)attachLongPressToView:(UIView *)view {
-    if (![view isKindOfClass:[UILabel class]]) return;
+    if (![self isTextLikeView:view]) return;
     if (![FTConfig copyEnabled]) return;
     if ([self isInPanel:view]) return;
-    if ([self isInControl:view]) return; // 不碰按钮的 titleLabel，避免吞掉点击
+    // 只对 UILabel 排除按钮内的 titleLabel；SwiftUI 绘制视图不受此限
+    if ([view isKindOfClass:[UILabel class]] && [self isInControl:view]) return;
 
     NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
     if (![FTConfig isBundleAllowed:bundleId]) return;
@@ -77,16 +150,7 @@ static NSTimeInterval gSuppressUntil = 0;
     if (g.state != UIGestureRecognizerStateBegan) return;
 
     UIView *view = g.view;
-    NSString *text = nil;
-    if ([view isKindOfClass:[UILabel class]]) {
-        text = ((UILabel *)view).text;
-    } else if ([view isKindOfClass:[UIButton class]]) {
-        text = ((UIButton *)view).titleLabel.text;
-    } else if ([view isKindOfClass:[UITextView class]]) {
-        text = ((UITextView *)view).text;
-    } else if ([view isKindOfClass:[UITextField class]]) {
-        text = ((UITextField *)view).text;
-    }
+    NSString *text = [self textForView:view];
     text = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!text.length || text.length > 4000) return;
     if ([text isEqualToString:@"按住 说话"] || [text isEqualToString:@"提出问题"]) return;
