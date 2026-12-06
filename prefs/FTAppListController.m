@@ -158,7 +158,7 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
     NSMutableArray *specs = [NSMutableArray array];
 
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:
-        @"默认全部关闭。开启某 App 后插件才对它生效；也可一键全开 / 全关。"];
+        @"默认全部开启（装上即用）。关闭某 App 后插件才对它不生效；也可一键全开 / 全关。"];
     [specs addObject:group];
 
     // 一键全开 / 全关（放在 App 列表前面）
@@ -197,7 +197,7 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
                                                              cell:PSSwitchCell
                                                              edit:nil];
         [spec setProperty:bid forKey:@"key"];
-        [spec setProperty:@NO forKey:@"default"]; // 默认全部关闭
+        [spec setProperty:@YES forKey:@"default"]; // 默认全部开启（装上即用）
         if (icon) [spec setProperty:icon forKey:@"iconImage"];
         [specs addObject:spec];
     }
@@ -210,13 +210,13 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
     NSString *bid = [specifier propertyForKey:@"key"];
-    if (!bid.length) return @NO;
+    if (!bid.length) return @YES;
     NSDictionary *states = [self loadStates];
     id v = states[bid];
-    if (!v) return @NO; // 默认关闭
+    if (!v) return @YES; // 默认开启（装上即用）
     if ([v isKindOfClass:[NSNumber class]]) return v;
     if ([v isKindOfClass:[NSString class]]) return @([v boolValue]);
-    return @NO;
+    return @YES;
 }
 
 #pragma mark - 一键全开 / 全关

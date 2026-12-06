@@ -224,17 +224,12 @@ static void FTReplaceMapInvalidate(CFNotificationCenterRef center, void *observe
 
     NSString *bid = bundleId.lowercaseString;
 
-    // 默认全关闭：只有应用列表里显式开启的 App 才生效。
-    BOOL explicitlyOn = [self appEnabledForBundle:bundleId defaultValue:NO];
-    if (!explicitlyOn) {
-        // 兼容旧的手填白名单文本
-        for (NSString *t in [self bundleListForKey:@"白名单应用"]) {
-            if ([bid isEqualToString:t] || [bid hasPrefix:[t stringByAppendingString:@"."]]) return YES;
-        }
-        return NO;
-    }
+    // 默认全开：装上即用。只有应用列表里被显式关闭的 App 才不生效。
+    // （从未设置过的 App 走 defaultValue:YES，因此新装/升级后立即可用。）
+    BOOL explicitlyOff = ![self appEnabledForBundle:bundleId defaultValue:YES];
+    if (explicitlyOff) return NO;
 
-    // 已开启：仍尊重"文字复制过滤"黑名单
+    // 尊重"文字复制过滤"黑名单
     for (NSString *t in [self bundleListForKey:@"文字复制过滤"]) {
         if ([bid isEqualToString:t] || [bid hasPrefix:[t stringByAppendingString:@"."]]) return NO;
     }

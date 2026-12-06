@@ -124,7 +124,7 @@
 			<key>label</key>
 			<string>生效应用</string>
 			<key>footerText</key>
-			<string>默认全部关闭。点进「应用开关列表」，开启某 App 后插件才对它生效；也可一键全部开启 / 全部关闭。</string>
+			<string>默认全部开启（装上即用）。点进「应用开关列表」，关闭某 App 后插件才对它不生效；也可一键全部开启 / 全部关闭。</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -142,7 +142,7 @@
 			<key>label</key>
 			<string>生效模式</string>
 			<key>footerText</key>
-			<string>当前固定为白名单模式：只有在「应用开关列表」里开启的 App 才会生效，未开启一律不生效。此处的模式选项仅作预留。</string>
+			<string>应用开关列表默认全部开启（装上即用），关闭的 App 不生效；下方的「文字复制过滤」可作为黑名单排除。此处的模式选项仅作预留。</string>
 		</dict>
 		<dict>
 			<key>cell</key>
