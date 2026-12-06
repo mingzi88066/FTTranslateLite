@@ -122,59 +122,9 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>生效应用</string>
+			<string>黑名单</string>
 			<key>footerText</key>
-			<string>默认全部开启（装上即用）。点进「应用开关列表」，关闭某 App 后插件才对它不生效；也可一键全部开启 / 全部关闭。</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSLinkCell</string>
-			<key>label</key>
-			<string>应用开关列表</string>
-			<key>detail</key>
-			<string>FTAppListController</string>
-			<key>isController</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>生效模式</string>
-			<key>footerText</key>
-			<string>应用开关列表默认全部开启（装上即用），关闭的 App 不生效；下方的「文字复制过滤」可作为黑名单排除。此处的模式选项仅作预留。</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSMultiValueSpecifier</string>
-			<key>label</key>
-			<string>生效模式</string>
-			<key>key</key>
-			<string>生效模式</string>
-			<key>default</key>
-			<string>all</string>
-			<key>defaults</key>
-			<string>cn.ft.navtranslate</string>
-			<key>titles</key>
-			<array>
-				<string>所有应用（默认）</string>
-				<string>仅指定应用生效</string>
-				<string>排除指定应用</string>
-			</array>
-			<key>values</key>
-			<array>
-				<string>all</string>
-				<string>whitelist</string>
-				<string>blacklist</string>
-			</array>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>黑名单（排除应用时生效）</string>
-			<key>footerText</key>
-			<string>生效模式选「排除指定应用」时，以下 App 内插件不生效，例如 com.apple.mobilesafari</string>
+			<string>这些 App 内插件强制不生效（无论下方开关状态），用逗号分隔 Bundle ID，例如 com.apple.mobilesafari</string>
 		</dict>
 		<dict>
 			<key>cell</key>
