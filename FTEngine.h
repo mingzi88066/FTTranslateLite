@@ -10,4 +10,8 @@
 + (void)setPasteboardSuppressed:(BOOL)suppressed;
 + (NSString *)selectedTextOfResponder:(UIResponder *)responder;
 
+// 窗口级长按（覆盖 SwiftUI 等自绘文本，不依赖具体视图类）
++ (void)installWindowLongPress;
++ (void)attachWindowLongPress:(UIWindow *)window;
+
 @end

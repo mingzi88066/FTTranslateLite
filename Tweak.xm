@@ -60,20 +60,9 @@ static void FTReplaceAllowInvalidate(CFNotificationCenterRef center, void *obser
 
 %end
 
-// SwiftUI 的文本由 DisplayList.CGDrawingView 直接绘制，不是 UILabel。
-// 在这些视图出现时挂长按手势，文字由 FTEngine 通过无障碍标签提取。
-%hook UIView
-
-- (void)didMoveToSuperview {
-    %orig;
-    const char *n = object_getClassName(self);
-    if (n && (strstr(n, "CGDrawingView") || (strstr(n, "SwiftUI") && strstr(n, "Drawing")))) {
-        [FTEngine attachLongPressToView:self];
-    }
-}
-
-%end
-
+// SwiftUI 的文本由 DisplayList.CGDrawingView 直接绘制，不是 UILabel，而且它的父类
+// 自己实现了 didMoveToSuperview，hook UIView 根本拦不到。
+// 因此改为窗口级旁听长按手势：命中点用 hitTest 定位，再用几何+无障碍提取文字。
 %hook UIMenuController
 
 - (void)setMenuItems:(NSArray *)menuItems {
@@ -187,5 +176,33 @@ static void FTReplaceAllowInvalidate(CFNotificationCenterRef center, void *obser
                                                       usingBlock:^(NSNotification *note) {
             [FTEngine handlePasteboardChange];
         }];
+
+        // 窗口级长按：装到所有 window 上，新窗口出现时补装。
+        // 不依赖具体视图类的 hook，因此 SwiftUI 自绘文本也能覆盖。
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification
+                                                          object:nil
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(NSNotification *note) {
+            if ([note.object isKindOfClass:[UIWindow class]]) {
+                [FTEngine attachWindowLongPress:(UIWindow *)note.object];
+            }
+        }];
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
+                                                          object:nil
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(NSNotification *note) {
+            [FTEngine installWindowLongPress];
+        }];
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
+                                                          object:nil
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(NSNotification *note) {
+            [FTEngine installWindowLongPress];
+        }];
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [FTEngine installWindowLongPress];
+        });
     }
 }
