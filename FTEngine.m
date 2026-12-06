@@ -12,6 +12,13 @@ static NSInteger gLastChangeCount = -1;
 static NSTimeInterval gSuppressUntil = 0;
 static NSTimeInterval gLastFireTime = 0;
 
+// SwiftUI 常把可访问文本放在 accessibilityElements 里（这些不是 UIView 子视图，
+// 只走 subviews 会全部漏掉），这里单独声明最小协议来读取。
+@protocol FTAccContainer <NSObject>
+- (NSInteger)accessibilityElementCount;
+- (id)accessibilityElementAtIndex:(NSInteger)index;
+@end
+
 @implementation FTEngine
 
 #pragma mark - 基础判断
@@ -99,6 +106,43 @@ static NSTimeInterval gLastFireTime = 0;
     return nil;
 }
 
+// 读取容器的无障碍元素文本（UIAccessibilityContainer 协议）。
+// UIView 默认实现可能抛异常，全部 @try 兜住。
++ (NSArray *)accessibilityTextsOfContainer:(UIView *)container {
+    NSMutableArray *out = [NSMutableArray array];
+    if (!container) return out;
+    @try {
+        if (![container respondsToSelector:@selector(accessibilityElementCount)] ||
+            ![container respondsToSelector:@selector(accessibilityElementAtIndex:)]) {
+            return out;
+        }
+        id<FTAccContainer> c = (id<FTAccContainer>)container;
+        NSInteger n = [c accessibilityElementCount];
+        if (n <= 0 || n > 300) return out;
+        for (NSInteger i = 0; i < n; i++) {
+            id el = nil;
+            @try { el = [c accessibilityElementAtIndex:i]; } @catch (NSException *e) { el = nil; }
+            if (!el) continue;
+            NSString *t = nil;
+            @try {
+                if ([el respondsToSelector:@selector(accessibilityLabel)]) {
+                    t = [el accessibilityLabel];
+                }
+            } @catch (NSException *e) { t = nil; }
+            if (!t.length) {
+                @try {
+                    if ([el respondsToSelector:@selector(accessibilityValue)]) {
+                        t = [el accessibilityValue];
+                    }
+                } @catch (NSException *e) { t = nil; }
+            }
+            if (t.length && t.length <= 500) [out addObject:t];
+        }
+    } @catch (NSException *e) {
+    }
+    return out;
+}
+
 // 在 root 的子树里找"几何上包含 point"的文本视图（point 用 root 坐标系）。
 // 逆序遍历：后 add 的视图在上层，优先命中，避免取到底层背景文本。
 + (NSString *)textInSubtreeOf:(UIView *)root atPoint:(CGPoint)p depth:(NSInteger)depth {
@@ -147,6 +191,17 @@ static NSTimeInterval gLastFireTime = 0;
 
 + (NSString *)collectTextInTree:(UIView *)root {
     if (!root) return nil;
+
+    // 优先用容器自己的无障碍元素：SwiftUI 的文本常常只在这里，不在 subviews
+    NSArray *acc = [self accessibilityTextsOfContainer:root];
+    if (acc.count) {
+        NSMutableArray *uniq = [NSMutableArray array];
+        for (NSString *t in acc) {
+            if (t.length && ![uniq containsObject:t]) [uniq addObject:t];
+        }
+        if (uniq.count) return [uniq componentsJoinedByString:@" "];
+    }
+
     NSMutableArray *items = [NSMutableArray array];
     [self collectText:root into:items depth:0];
     if (!items.count) return nil;
