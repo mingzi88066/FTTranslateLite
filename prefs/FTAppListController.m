@@ -1,8 +1,23 @@
 #import "FTAppListController.h"
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 static NSString *const kAppStatesKey = @"应用启用状态";
 static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
+
+// 给 PSButtonCell 挂动作。
+// 关键：libprefs 的 PSSpecifier 真正读的是 `SEL action` 这个 ivar（-action / -setAction:），
+// 只 setProperty:forKey:@"action" 写进 properties 字典，-action 仍然返回 NULL，
+// 点击按钮就什么都不会发生。这里两条路都写，兼容不同版本的 libprefs。
+static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
+    if (!spec || !action) return;
+    [spec setProperty:NSStringFromSelector(action) forKey:@"action"];
+    SEL setter = NSSelectorFromString(@"setAction:");
+    if ([spec respondsToSelector:setter]) {
+        @try { ((void (*)(id, SEL, SEL))objc_msgSend)(spec, setter, action); }
+        @catch (NSException *e) {}
+    }
+}
 
 // LSApplicationWorkspace 私有接口（运行时由系统提供）
 @interface LSApplicationProxy : NSObject
@@ -26,13 +41,17 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
 @property (nonatomic, strong) NSArray *allSpecifiers;
 @property (nonatomic, strong) NSArray<NSString *> *appBundleIds;
 @property (nonatomic, strong) NSDictionary *states;
+- (UITableView *)ft_safeTableView;
+- (void)ft_reloadTable;
+- (void)buildBatchBarButton;
+- (void)ft_toast:(NSString *)text;
 @end
 
 @implementation FTAppListController
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"白名单应用";
+    self.title = @"应用开关";
 
     // 崩溃修复：roothide / Dopamine 的 libprefs 中，PSListController 运行时并不保证
     // 响应 -tableView（编译期头文件把它声明成 UITableViewController 子类只是假象）。
@@ -53,7 +72,41 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
         self.navigationItem.titleView = searchBar;
     }
 
+    [self buildBatchBarButton];
+
     [self reloadAppSpecifiers];
+}
+
+// 导航栏「批量」入口：不依赖 libprefs 的按钮 cell 机制，保证一键全开/全关始终可用。
+- (void)buildBatchBarButton {
+    if (@available(iOS 14.0, *)) {
+        __weak typeof(self) weakSelf = self;
+        UIAction *on = [UIAction actionWithTitle:@"全部开启"
+                                          image:[UIImage systemImageNamed:@"checkmark.circle"]
+                                     identifier:nil
+                                        handler:^(__kindof UIAction *a) {
+            [weakSelf enableAllApps];
+        }];
+        UIAction *off = [UIAction actionWithTitle:@"全部关闭"
+                                           image:[UIImage systemImageNamed:@"xmark.circle"]
+                                      identifier:nil
+                                         handler:^(__kindof UIAction *a) {
+            [weakSelf disableAllApps];
+        }];
+        UIMenu *menu = [UIMenu menuWithTitle:@"批量设置" children:@[on, off]];
+        UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithTitle:@"批量"
+                                                                 style:UIBarButtonItemStylePlain
+                                                                target:nil
+                                                                action:nil];
+        item.menu = menu;
+        self.navigationItem.rightBarButtonItem = item;
+    } else {
+        self.navigationItem.rightBarButtonItem =
+            [[UIBarButtonItem alloc] initWithTitle:@"全开"
+                                             style:UIBarButtonItemStylePlain
+                                            target:self
+                                            action:@selector(enableAllApps)];
+    }
 }
 
 // 运行时安全地获取内部 tableView：先探测公开 getter，再退回 KVC 读 _tableView ivar。
@@ -169,7 +222,7 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
                                                         detail:nil
                                                           cell:PSButtonCell
                                                           edit:nil];
-    [allOn setProperty:@"enableAllApps" forKey:@"action"];
+    FTApplyButtonAction(allOn, @selector(enableAllApps));
     [allOn setProperty:@"ft_action_all_on" forKey:@"key"];
     [specs addObject:allOn];
 
@@ -180,7 +233,7 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
                                                          detail:nil
                                                            cell:PSButtonCell
                                                            edit:nil];
-    [allOff setProperty:@"disableAllApps" forKey:@"action"];
+    FTApplyButtonAction(allOff, @selector(disableAllApps));
     [allOff setProperty:@"ft_action_all_off" forKey:@"key"];
     [specs addObject:allOff];
 
@@ -204,6 +257,14 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
 
     self.allSpecifiers = specs;
     [self setSpecifiers:specs];
+    [self ft_reloadTable];
+}
+
+// 刷新表格：setSpecifiers 在部分 libprefs 版本里不会自动 reload。
+- (void)ft_reloadTable {
+    UITableView *tv = [self ft_safeTableView];
+    if (tv) { [tv reloadData]; return; }
+    @try { [self reloadSpecifiers]; } @catch (NSException *e) {}
 }
 
 #pragma mark - 自定义读写（走同一个 Preferences domain）
@@ -233,7 +294,78 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                           CFSTR("cn.llld.fyllldprefs.changed"),
                                           NULL, NULL, true);
-    [self reloadAppSpecifiers];
+
+    // 一键操作后只需刷新开关状态，不必重新枚举整个 App 列表（那样会卡好几秒）
+    self.states = states;
+    [self ft_reloadTable];
+    [self ft_toast:enabled ? @"已全部开启" : @"已全部关闭"];
+}
+
+// 轻量提示，让用户能立刻确认按钮确实生效了
+- (void)ft_toast:(NSString *)text {
+    if (!text.length) return;
+    UILabel *l = [[UILabel alloc] init];
+    l.text = text;
+    l.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    l.textColor = [UIColor whiteColor];
+    l.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.82];
+    l.textAlignment = NSTextAlignmentCenter;
+    l.layer.cornerRadius = 10.0;
+    l.clipsToBounds = YES;
+    [l sizeToFit];
+
+    CGFloat w = l.bounds.size.width + 30.0;
+    CGFloat h = 40.0;
+    CGSize v = self.view.bounds.size;
+    l.frame = CGRectMake((v.width - w) / 2.0, v.height - 140.0, w, h);
+    l.alpha = 0.0;
+    [self.view addSubview:l];
+
+    [UIView animateWithDuration:0.18 animations:^{
+        l.alpha = 1.0;
+    } completion:^(BOOL finished) {
+        [UIView animateWithDuration:0.3 delay:1.1 options:0 animations:^{
+            l.alpha = 0.0;
+        } completion:^(BOOL f2) {
+            [l removeFromSuperview];
+        }];
+    }];
+}
+
+// 兜底 1：libprefs 若走 performActionForSpecifier:，在这里直接分发。
+- (void)performActionForSpecifier:(PSSpecifier *)specifier {
+    NSString *name = [specifier propertyForKey:@"action"];
+    if ([name isKindOfClass:[NSString class]]) {
+        if ([name isEqualToString:@"enableAllApps"]) { [self enableAllApps]; return; }
+        if ([name isEqualToString:@"disableAllApps"]) { [self disableAllApps]; return; }
+    }
+    struct objc_super su = { self, [PSListController class] };
+    if ([PSListController instancesRespondToSelector:_cmd]) {
+        ((void (*)(struct objc_super *, SEL, id))objc_msgSendSuper)(&su, _cmd, specifier);
+    }
+}
+
+// 兜底 2：某些 libprefs 版本点 PSButtonCell 只走 tableView 代理，不触发 action。
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    PSSpecifier *spec = nil;
+    NSArray *specs = [self specifiers];
+    if (indexPath.row >= 0 && indexPath.row < (NSInteger)specs.count) {
+        spec = specs[indexPath.row];
+    }
+    NSString *name = [spec propertyForKey:@"action"];
+    if ([name isKindOfClass:[NSString class]] &&
+        ([name isEqualToString:@"enableAllApps"] || [name isEqualToString:@"disableAllApps"])) {
+        if ([name isEqualToString:@"enableAllApps"]) [self enableAllApps];
+        else [self disableAllApps];
+        [tableView deselectRowAtIndexPath:indexPath animated:YES];
+        return;
+    }
+
+    struct objc_super su = { self, [PSListController class] };
+    if ([PSListController instancesRespondToSelector:_cmd]) {
+        ((void (*)(struct objc_super *, SEL, id, id))objc_msgSendSuper)(&su, _cmd, tableView, indexPath);
+    }
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
 }
 
 - (void)enableAllApps {

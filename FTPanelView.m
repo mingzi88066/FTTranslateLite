@@ -37,6 +37,44 @@ static BOOL FTPanelAppInstalled(NSString *bundleId) {
     return NO;
 }
 
+// 越狱环境更可靠的打开方式：LSApplicationWorkspace 的 openSensitiveURL。
+// 与 UIApplication openURL 不同，它不受 LSApplicationQueriesSchemes 白名单限制，
+// 且能同步返回是否真的发起了跳转（未安装时返回 NO），适合判断"高德有没有打开"。
+static BOOL FTPanelOpenURLSensitive(NSURL *url) {
+    if (!url) return NO;
+    Class WS = NSClassFromString(@"LSApplicationWorkspace");
+    if (!WS) return NO;
+
+    id ws = nil;
+    @try { ws = ((id (*)(id, SEL))objc_msgSend)(WS, NSSelectorFromString(@"defaultWorkspace")); }
+    @catch (NSException *e) { ws = nil; }
+    if (!ws) return NO;
+
+    SEL sel = NSSelectorFromString(@"openSensitiveURL:withOptions:");
+    if (![ws respondsToSelector:sel]) return NO;
+    @try {
+        return ((BOOL (*)(id, SEL, id, id))objc_msgSend)(ws, sel, url, nil);
+    } @catch (NSException *e) { return NO; }
+}
+
+// 兜底：直接按 bundle id 拉起 App（不带任何参数），用于 scheme 全部失效时。
+static BOOL FTPanelOpenAppByBundleID(NSString *bundleId) {
+    if (!bundleId.length) return NO;
+    Class WS = NSClassFromString(@"LSApplicationWorkspace");
+    if (!WS) return NO;
+
+    id ws = nil;
+    @try { ws = ((id (*)(id, SEL))objc_msgSend)(WS, NSSelectorFromString(@"defaultWorkspace")); }
+    @catch (NSException *e) { ws = nil; }
+    if (!ws) return NO;
+
+    SEL sel = NSSelectorFromString(@"openApplicationWithBundleID:");
+    if (![ws respondsToSelector:sel]) return NO;
+    @try {
+        return ((BOOL (*)(id, SEL, id))objc_msgSend)(ws, sel, bundleId);
+    } @catch (NSException *e) { return NO; }
+}
+
 static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
     return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
                            green:((rgb >> 8) & 0xFF) / 255.0
@@ -60,6 +98,7 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
 @property (nonatomic, strong) AVSpeechSynthesizer *synth;
 @property (nonatomic, assign) CGPoint lastCenter;
 @property (nonatomic, copy) NSString *translatedText;
+- (void)tryMapsCandidates:(NSArray<NSString *> *)cands at:(NSUInteger)idx query:(NSString *)q;
 @end
 
 @implementation FTPanelView
@@ -397,8 +436,8 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
 - (void)openURLString:(NSString *)str {
     NSURL *url = [NSURL URLWithString:str];
     if (!url) return;
-    UIApplication *app = [UIApplication sharedApplication];
-    [app openURL:url options:@{} completionHandler:nil];
+    if (FTPanelOpenURLSensitive(url)) return;
+    [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
 }
 
 - (NSString *)encoded:(NSString *)s {
@@ -420,12 +459,16 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
 
 // 系统地图兜底
 - (void)openAppleMapsQuery:(NSString *)q {
-    UIApplication *app = [UIApplication sharedApplication];
-    NSURL *apple = [NSURL URLWithString:[NSString stringWithFormat:@"maps://maps.apple.com/?q=%@", q]];
+    NSString *s = [NSString stringWithFormat:@"maps://maps.apple.com/?q=%@", q];
+    NSURL *apple = [NSURL URLWithString:s];
     if (!apple) return;
-    [app openURL:apple options:@{} completionHandler:^(BOOL ok) {
+    if (FTPanelOpenURLSensitive(apple)) return;
+
+    [[UIApplication sharedApplication] openURL:apple options:@{} completionHandler:^(BOOL ok) {
         if (!ok) {
-            [self openURLString:[NSString stringWithFormat:@"https://maps.apple.com/?q=%@", q]];
+            NSURL *web = [NSURL URLWithString:
+                [NSString stringWithFormat:@"https://maps.apple.com/?q=%@", q]];
+            if (web) [[UIApplication sharedApplication] openURL:web options:@{} completionHandler:nil];
         }
     }];
 }
@@ -435,23 +478,61 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
     if (!text.length) return;
     NSString *q = [self encoded:text];
 
-    // 1) 优先高德地图（com.autonavi.amap）
-    if (FTPanelAppInstalled(@"com.autonavi.amap")) {
-        // iosamap://poi 按关键字搜索，打开后可直接点「路线」导航
-        NSString *s = [NSString stringWithFormat:
-            @"iosamap://poi?sourceApplication=FTTranslateLite&keywords=%@&dev=0", q];
-        NSURL *u = [NSURL URLWithString:s];
-        if (u) {
-            [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL ok) {
-                if (!ok) [self openAppleMapsQuery:q];
-            }];
-            [self toast:@"正在打开高德地图"];
+    // 高德候选：先关键词搜索（用户点"路线"即可导航），再试关键词直达导航，最后 amapuri 别名。
+    NSArray<NSString *> *cands = @[
+        [NSString stringWithFormat:
+            @"iosamap://poi?sourceApplication=FTTranslateLite&keywords=%@&dev=0", q],
+        [NSString stringWithFormat:
+            @"iosamap://keywordNavi?sourceApplication=FTTranslateLite&keyword=%@&style=2", q],
+        [NSString stringWithFormat:
+            @"iosamap://path?sourceApplication=FTTranslateLite&dname=%@&dev=0&t=0", q],
+        [NSString stringWithFormat:
+            @"amapuri://poi?sourceApplication=FTTranslateLite&keywords=%@&dev=0", q],
+    ];
+    [self tryMapsCandidates:cands at:0 query:q];
+}
+
+- (void)tryMapsCandidates:(NSArray<NSString *> *)cands at:(NSUInteger)idx query:(NSString *)q {
+    if (idx >= cands.count) {
+        // scheme 全部失效 -> 直接拉起高德首页（不带关键词），最后才是系统地图
+        if (FTPanelOpenAppByBundleID(@"com.autonavi.amap")) {
+            [self toast:@"已打开高德地图（请手动输入目的地）"];
             return;
         }
+        NSString *tip = FTPanelAppInstalled(@"com.autonavi.amap")
+            ? @"高德未响应，已改用系统地图"
+            : @"未检测到高德地图，已改用系统地图";
+        [self toast:tip];
+        [self openAppleMapsQuery:q];
+        return;
     }
 
-    // 2) 未安装高德 -> 系统地图
-    [self openAppleMapsQuery:q];
+    NSURL *u = [NSURL URLWithString:cands[idx]];
+    if (!u) { [self tryMapsCandidates:cands at:idx + 1 query:q]; return; }
+
+    // 1) 私有接口：同步返回 YES 基本可确认已跳转；仍做一次状态校验，防止"返回 YES 但没起来"
+    if (FTPanelOpenURLSensitive(u)) {
+        [self toast:@"正在打开高德地图"];
+        __weak typeof(self) weakSelf2 = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
+            [weakSelf2 tryMapsCandidates:cands at:idx + 1 query:q];
+        });
+        return;
+    }
+
+    // 2) 标准 openURL：completion 的 ok 在部分系统/场景下不可信，
+    //    因此即使 ok == NO 也不立刻回退，而是等 1 秒看 App 是否真的被切到后台。
+    __weak typeof(self) weakSelf = self;
+    [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL ok) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            UIApplicationState st = [UIApplication sharedApplication].applicationState;
+            if (st != UIApplicationStateActive) return; // 已切走，说明高德起来了
+            [weakSelf tryMapsCandidates:cands at:idx + 1 query:q];
+        });
+    }];
 }
 
 - (void)openFilza {
@@ -461,11 +542,11 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
         urlStr = [@"filza://" stringByAppendingString:text];
     }
     NSURL *url = [NSURL URLWithString:urlStr];
+    if (url && FTPanelOpenURLSensitive(url)) return;
     [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:^(BOOL ok) {
         if (!ok) {
-            [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"filza://"]
-                                               options:@{}
-                                     completionHandler:nil];
+            NSURL *root = [NSURL URLWithString:@"filza://"];
+            if (root) [[UIApplication sharedApplication] openURL:root options:@{} completionHandler:nil];
         }
     }];
 }
