@@ -11,7 +11,7 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"FT 翻译增强";
+    self.title = @"FT 翻译导航 Pro";
 }
 
 @end

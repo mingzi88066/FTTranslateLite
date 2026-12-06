@@ -134,12 +134,72 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
     return [d isKindOfClass:[NSDictionary class]] ? d : @{};
 }
 
+// 兜底枚举：直接扫描 App 容器目录、读 Info.plist。
+// 部分 roothide / 特殊环境下，LSApplicationWorkspace 在设置进程里会返回空列表，
+// 导致"应用开关"页一片空白。这条路径不依赖任何私有 framework。
++ (void)collectAppsFromBundleContainersInto:(NSMutableArray<NSDictionary *> *)apps
+                              existingIdent:(NSMutableSet<NSString *> *)existing {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray<NSString *> *roots = @[
+        @"/var/mobile/Containers/Bundle/Application",
+        @"/private/var/mobile/Containers/Bundle/Application",
+        @"/var/jb/var/mobile/Containers/Bundle/Application",
+    ];
+    for (NSString *root in roots) {
+        NSArray *uuids = [fm contentsOfDirectoryAtPath:root error:nil];
+        for (NSString *u in uuids) {
+            NSString *dir = [root stringByAppendingPathComponent:u];
+            for (NSString *entry in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+                if (![entry hasSuffix:@".app"]) continue;
+                NSString *appPath = [dir stringByAppendingPathComponent:entry];
+                NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
+                                      [appPath stringByAppendingPathComponent:@"Info.plist"]];
+                if (![info isKindOfClass:[NSDictionary class]]) continue;
+                NSString *bid = info[@"CFBundleIdentifier"];
+                if (!bid.length || [bid hasPrefix:@"com.apple."]) continue; // 系统自带 App 不列出
+                if ([info objectForKey:@"NSExtension"]) continue;           // App 扩展不列出
+                if ([existing containsObject:bid]) continue;
+
+                NSString *name = info[@"CFBundleDisplayName"];
+                if (![name isKindOfClass:[NSString class]] || !name.length)
+                    name = info[@"CFBundleName"];
+                if (![name isKindOfClass:[NSString class]] || !name.length) name = bid;
+
+                UIImage *icon = nil;
+                @try {
+                    NSArray *iconFiles = info[@"CFBundleIcons"][@"CFBundlePrimaryIcon"][@"CFBundleIconFiles"];
+                    if (![iconFiles isKindOfClass:[NSArray class]] || !iconFiles.count) {
+                        iconFiles = info[@"CFBundleIconFiles"];
+                    }
+                    for (NSString *base in iconFiles) {
+                        if (![base isKindOfClass:[NSString class]]) continue;
+                        for (NSString *cand in @[base,
+                                                 [base stringByAppendingString:@"@2x"],
+                                                 [base stringByAppendingString:@"@3x"]]) {
+                            NSString *p = [appPath stringByAppendingPathComponent:cand];
+                            icon = [UIImage imageWithContentsOfFile:[p stringByAppendingPathExtension:@"png"]];
+                            if (!icon) icon = [UIImage imageWithContentsOfFile:p];
+                            if (icon) break;
+                        }
+                        if (icon) break;
+                    }
+                } @catch (NSException *e) { icon = nil; }
+
+                [apps addObject:@{@"id": bid, @"name": name, @"icon": icon ?: [NSNull null]}];
+                [existing addObject:bid];
+            }
+        }
+        if (apps.count) break; // 第一个可用的根目录扫到就够了
+    }
+}
+
 // 枚举已安装 App，构造 specifier
 - (void)reloadAppSpecifiers {
     self.states = [self loadStates];
 
     NSMutableArray *apps = [NSMutableArray array];           // 每项: @{@"id":..., @"name":..., @"icon":...}
     NSMutableArray *ids = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
 
     Class WSClass = objc_getClass("LSApplicationWorkspace");
     id workspace = [WSClass respondsToSelector:@selector(defaultWorkspace)] ? [WSClass defaultWorkspace] : nil;
@@ -200,6 +260,13 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
 
         [apps addObject:@{@"id": bid, @"name": name, @"icon": icon ?: [NSNull null]}];
         [ids addObject:bid];
+        [seen addObject:bid];
+    }
+
+    // 兜底：workspace 枚举失败（roothide 下常见）→ 直接扫 App 容器目录
+    if (apps.count == 0) {
+        [FTAppListController collectAppsFromBundleContainersInto:apps existingIdent:seen];
+        for (NSDictionary *a in apps) [ids addObject:a[@"id"]];
     }
 
     // 按名称排序
@@ -211,7 +278,7 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
     NSMutableArray *specs = [NSMutableArray array];
 
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:
-        @"默认全部开启（装上即用）。关闭某 App 后插件才对它不生效；也可一键全开 / 全关。"];
+        @"开关打开 = 插件在此 App 生效，关闭 = 不生效。默认全部开启（装上即用）。"];
     [specs addObject:group];
 
     // 一键全开 / 全关（放在 App 列表前面）
