@@ -3,6 +3,39 @@
 #import "FTConfig.h"
 #import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+
+// 判断某个 App 是否已安装（走 LSApplicationWorkspace 私有接口）。
+// 不能用 canOpenURL:，因为 tweak 注入宿主 App，没有自己的 LSApplicationQueriesSchemes，
+// 对任意 scheme 都会返回 NO（即使高德已装）。
+static BOOL FTPanelAppInstalled(NSString *bundleId) {
+    if (!bundleId.length) return NO;
+    Class WS = NSClassFromString(@"LSApplicationWorkspace");
+    if (!WS) return NO;
+
+    id ws = nil;
+    @try { ws = ((id (*)(id, SEL))objc_msgSend)(WS, NSSelectorFromString(@"defaultWorkspace")); }
+    @catch (NSException *e) { ws = nil; }
+    if (!ws) return NO;
+
+    SEL s1 = NSSelectorFromString(@"applicationIsInstalled:");
+    if ([ws respondsToSelector:s1]) {
+        @try {
+            BOOL r = ((BOOL (*)(id, SEL, NSString *))objc_msgSend)(ws, s1, bundleId);
+            return r;
+        } @catch (NSException *e) {}
+    }
+
+    SEL s2 = NSSelectorFromString(@"applicationProxyForIdentifier:");
+    if ([ws respondsToSelector:s2]) {
+        @try {
+            id proxy = ((id (*)(id, SEL, NSString *))objc_msgSend)(ws, s2, bundleId);
+            return proxy != nil;
+        } @catch (NSException *e) {}
+    }
+    return NO;
+}
 
 static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
     return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
@@ -385,18 +418,40 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
     [self openURLString:[NSString stringWithFormat:@"https://www.baidu.com/s?word=%@", [self encoded:text]]];
 }
 
+// 系统地图兜底
+- (void)openAppleMapsQuery:(NSString *)q {
+    UIApplication *app = [UIApplication sharedApplication];
+    NSURL *apple = [NSURL URLWithString:[NSString stringWithFormat:@"maps://maps.apple.com/?q=%@", q]];
+    if (!apple) return;
+    [app openURL:apple options:@{} completionHandler:^(BOOL ok) {
+        if (!ok) {
+            [self openURLString:[NSString stringWithFormat:@"https://maps.apple.com/?q=%@", q]];
+        }
+    }];
+}
+
 - (void)openMaps {
     NSString *text = [self trimmedOriginal];
     if (!text.length) return;
     NSString *q = [self encoded:text];
-    NSURL *apple = [NSURL URLWithString:[NSString stringWithFormat:@"maps://maps.apple.com/?q=%@", q]];
-    if (apple) {
-        [[UIApplication sharedApplication] openURL:apple options:@{} completionHandler:^(BOOL ok) {
-            if (!ok) {
-                [self openURLString:[NSString stringWithFormat:@"https://maps.apple.com/?q=%@", q]];
-            }
-        }];
+
+    // 1) 优先高德地图（com.autonavi.amap）
+    if (FTPanelAppInstalled(@"com.autonavi.amap")) {
+        // iosamap://poi 按关键字搜索，打开后可直接点「路线」导航
+        NSString *s = [NSString stringWithFormat:
+            @"iosamap://poi?sourceApplication=FTTranslateLite&keywords=%@&dev=0", q];
+        NSURL *u = [NSURL URLWithString:s];
+        if (u) {
+            [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL ok) {
+                if (!ok) [self openAppleMapsQuery:q];
+            }];
+            [self toast:@"正在打开高德地图"];
+            return;
+        }
     }
+
+    // 2) 未安装高德 -> 系统地图
+    [self openAppleMapsQuery:q];
 }
 
 - (void)openFilza {
