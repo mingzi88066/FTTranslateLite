@@ -2,6 +2,7 @@
 
 @interface FTEngine : NSObject
 
++ (BOOL)isInPanel:(UIView *)view;
 + (void)attachLongPressToView:(UIView *)view;
 + (void)showPanelForText:(NSString *)text;
 + (void)showPanelForText:(NSString *)text sourceLabel:(UILabel *)label;
