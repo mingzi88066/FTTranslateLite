@@ -21,6 +21,13 @@ static NSString *FTJBRootPrefix(void) {
 
 #pragma mark - 应用枚举（三条策略，与原列表页一致）
 
+// 后台服务过滤：Internal 应用类型 / 名字带 daemon、xpc 的都不显示
+static BOOL FTIsBackgroundService(NSString *bundleId) {
+    if (!bundleId.length) return YES;
+    NSString *lb = bundleId.lowercaseString;
+    return [lb containsString:@"daemon"] || [lb containsString:@"xpc"];
+}
+
 static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaWorkspace(NSMutableArray<NSString *> *diag) {
     NSMutableArray<NSDictionary<NSString *, id> *> *out = [NSMutableArray array];
     @try {
@@ -37,6 +44,11 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaWorkspace(NSMutable
                 NSString *bid = nil, *name = nil;
                 @try { bid = [p valueForKey:@"applicationIdentifier"]; } @catch (NSException *e) {}
                 if (!bid.length) @try { bid = [p valueForKey:@"bundleIdentifier"]; } @catch (NSException *e) {}
+                if (FTIsBackgroundService(bid)) continue;
+                // applicationType: User=用户 App / System=系统 App / Internal=后台服务（不显示）
+                NSString *type = nil;
+                @try { type = [p valueForKey:@"applicationType"]; } @catch (NSException *e) {}
+                if (type && [type isEqualToString:@"Internal"]) continue;
                 @try { name = [p valueForKey:@"localizedName"]; } @catch (NSException *e) {}
                 if (!name.length) @try { name = [p valueForKey:@"bundleDisplayName"]; } @catch (NSException *e) {}
                 if (!bid.length) continue;
@@ -77,7 +89,10 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaFilesystem(NSMutabl
                                        stringByAppendingPathComponent:@"Info.plist"]];
                 if (![info isKindOfClass:[NSDictionary class]]) continue;
                 NSString *bid = info[@"CFBundleIdentifier"];
-                if (!bid.length || [bid hasPrefix:@"com.apple."]) continue;
+                if (!bid.length) continue;
+                if (FTIsBackgroundService(bid)) continue;
+                // 系统 App 只保留用户可见的（有图标配置）；后台服务/守护进程无图标配置
+                if ([bid hasPrefix:@"com.apple."] && !info[@"CFBundleIcons"]) continue;
                 if ([info objectForKey:@"NSExtension"]) continue;
                 if ([seen containsObject:bid]) continue;
                 NSString *name = info[@"CFBundleDisplayName"];
@@ -129,7 +144,9 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
                                        stringByAppendingPathComponent:@"Info.plist"]];
                 if (![info isKindOfClass:[NSDictionary class]]) continue;
                 NSString *bid = info[@"CFBundleIdentifier"];
-                if (!bid.length || [bid hasPrefix:@"com.apple."]) continue;
+                if (!bid.length) continue;
+                if (FTIsBackgroundService(bid)) continue;
+                if ([bid hasPrefix:@"com.apple."] && !info[@"CFBundleIcons"]) continue;
                 if ([info objectForKey:@"NSExtension"]) continue;
                 if ([seen containsObject:bid]) continue;
                 NSString *name = info[@"CFBundleDisplayName"];
@@ -148,9 +165,14 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
 
 #pragma mark - 控制器
 
-@interface FTRootListController ()
+@interface FTRootListController () <UISearchResultsUpdating>
 @property (nonatomic, strong) NSArray<NSDictionary<NSString *, id> *> *apps;
 @property (nonatomic, strong) NSArray<NSString *> *appBundleIds;
+@property (nonatomic, strong) UISearchController *searchController;
+@property (nonatomic, strong) NSArray *baseSpecifiers;   // plist 定义的固定项
+@property (nonatomic, strong) NSArray *appGroupSpec;     // 「生效应用」分组头
+@property (nonatomic, strong) NSArray *allAppSpecifiers; // 全部 App 开关 specifier
+@property (nonatomic, strong) NSString *currentQuery;
 @end
 
 @implementation FTRootListController
@@ -174,8 +196,9 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
 
 - (NSArray *)specifiers {
     if (!_specifiers) {
-        _specifiers = [self loadSpecifiersFromPlistName:@"Root" target:self];
-        _specifiers = (NSMutableArray *)[self specifiersByAppendingAppSwitches:_specifiers];
+        NSArray *base = [self loadSpecifiersFromPlistName:@"Root" target:self];
+        NSArray *appended = [self specifiersByAppendingAppSwitches:base];
+        _specifiers = (NSMutableArray *)appended;
     }
     return _specifiers;
 }
@@ -196,20 +219,25 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
     for (NSDictionary *a in sorted) [ids addObject:a[@"id"]];
     self.appBundleIds = ids;
 
-    NSMutableArray *specs = [base mutableCopy];
+    self.baseSpecifiers = base;
+    NSMutableArray *specs = [NSMutableArray array];
 
     if (sorted.count == 0) {
         PSSpecifier *g = [PSSpecifier groupSpecifierWithName:
             [NSString stringWithFormat:@"生效应用：未能枚举到应用列表。\n%@", [diag componentsJoinedByString:@"\n"]]];
-        [specs addObject:g];
+        self.appGroupSpec = @[g];
+        self.allAppSpecifiers = @[];
+        [specs addObjectsFromArray:base];
+        [specs addObjectsFromArray:self.appGroupSpec];
         return specs;
     }
 
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:
         [NSString stringWithFormat:@"生效应用（%lu）· 开=生效 关=不生效 · 默认全开",
          (unsigned long)sorted.count]];
-    [specs addObject:group];
+    self.appGroupSpec = @[group];
 
+    NSMutableArray *appSpecs = [NSMutableArray array];
     for (NSDictionary *app in sorted) {
         PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:app[@"name"]
                                                            target:self
@@ -221,15 +249,61 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
         [spec setProperty:app[@"id"] forKey:@"key"];
         [spec setProperty:@YES forKey:@"default"];
         [spec setProperty:@YES forKey:@"ftAppSwitch"];
-        [specs addObject:spec];
+        [appSpecs addObject:spec];
     }
+    self.allAppSpecifiers = appSpecs;
+
+    [specs addObjectsFromArray:base];
+    [specs addObjectsFromArray:self.appGroupSpec];
+    [specs addObjectsFromArray:appSpecs];
     return specs;
+}
+
+// 搜索：只保留名称或 Bundle ID 匹配的 App 开关行
+- (void)applySearchFilter {
+    NSString *q = (self.currentQuery ?: @"").lowercaseString;
+    NSMutableArray *specs = [NSMutableArray array];
+    [specs addObjectsFromArray:self.baseSpecifiers ?: @[]];
+    if (q.length == 0) {
+        [specs addObjectsFromArray:self.appGroupSpec ?: @[]];
+        [specs addObjectsFromArray:self.allAppSpecifiers ?: @[]];
+    } else {
+        NSMutableArray *f = [NSMutableArray array];
+        for (PSSpecifier *spec in self.allAppSpecifiers) {
+            NSString *n = ([spec.name lowercaseString] ?: @"");
+            NSString *b = ([[spec propertyForKey:@"key"] lowercaseString] ?: @"");
+            if ([n containsString:q] || [b containsString:q]) [f addObject:spec];
+        }
+        PSSpecifier *g = [PSSpecifier groupSpecifierWithName:
+            [NSString stringWithFormat:@"搜索结果（%lu）", (unsigned long)f.count]];
+        [specs addObject:g];
+        [specs addObjectsFromArray:f];
+    }
+    _specifiers = (NSMutableArray *)specs;
+    [self reloadSpecifiers];
+}
+
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    self.currentQuery = searchController.searchBar.text ?: @"";
+    [self applySearchFilter];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"FT 翻译导航 Pro";
     [self buildBatchBarButton];
+
+    // 导航栏搜索框：搜索生效应用列表里的 App
+    if (@available(iOS 11.0, *)) {
+        UISearchController *sc = [[UISearchController alloc] initWithSearchResultsController:nil];
+        sc.searchResultsUpdater = self;
+        sc.obscuresBackgroundDuringPresentation = NO;
+        sc.searchBar.placeholder = @"搜索应用名称或 Bundle ID";
+        self.navigationItem.searchController = sc;
+        self.navigationItem.hidesSearchBarWhenScrolling = NO;
+        self.definesPresentationContext = YES;
+        self.searchController = sc;
+    }
 }
 
 // 导航栏「批量」菜单：全开 / 全关 / 重新加载
