@@ -1,6 +1,7 @@
 #import "FTAppListController.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <stdlib.h>
 
 static NSString *const kAppStatesKey = @"应用启用状态";
 static NSString *const kPrefsDomain = @"cn.ft.navtranslate";
@@ -37,10 +38,118 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
                                                 scale:(CGFloat)scale;
 @end
 
-@interface FTAppListController () <UISearchBarDelegate>
+// roothide 环境下，jbroot 前缀通过环境变量注入
+static NSString *FTJBRootPrefix(void) {
+    const char *p = getenv("JBROOT");
+    if (p && strlen(p)) return [NSString stringWithUTF8String:p];
+    return @"";
+}
+
+#pragma mark - 应用枚举
+
+// 策略 1：LSApplicationWorkspace（正常环境最快最全）
+static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaWorkspace(void) {
+    NSMutableArray<NSDictionary<NSString *, id> *> *out = [NSMutableArray array];
+    @try {
+        Class WSClass = objc_getClass("LSApplicationWorkspace");
+        if (!WSClass) return out;
+        id workspace = [WSClass respondsToSelector:@selector(defaultWorkspace)]
+                           ? [WSClass defaultWorkspace] : nil;
+        if (!workspace) return out;
+        NSArray *proxies = [workspace respondsToSelector:@selector(allApplications)]
+                                ? [workspace allApplications] : @[];
+        for (LSApplicationProxy *p in proxies) {
+            NSString *bid = p.applicationIdentifier;
+            NSString *name = p.localizedName;
+            if (!bid.length) continue;
+            if (!name.length) name = bid;
+            [out addObject:@{@"id": bid, @"name": name}];
+        }
+    } @catch (NSException *e) {}
+    return out;
+}
+
+// 策略 2：直接扫描 App 包容器目录读 Info.plist。
+// 注意：iOS 8 之后的 App 包在 /var/containers/Bundle/Application（不是 /var/mobile/...）。
+static UIImage *FTIconFromAppDir(NSString *appPath, NSDictionary *info) {
+    UIImage *icon = nil;
+    @try {
+        NSArray *iconFiles = info[@"CFBundleIcons"][@"CFBundlePrimaryIcon"][@"CFBundleIconFiles"];
+        if (![iconFiles isKindOfClass:[NSArray class]] || !iconFiles.count) {
+            iconFiles = info[@"CFBundleIconFiles"];
+        }
+        for (NSString *base in iconFiles) {
+            if (![base isKindOfClass:[NSString class]]) continue;
+            for (NSString *cand in @[base,
+                                     [base stringByAppendingString:@"@2x"],
+                                     [base stringByAppendingString:@"@3x"]]) {
+                NSString *p = [appPath stringByAppendingPathComponent:cand];
+                icon = [UIImage imageWithContentsOfFile:[p stringByAppendingPathExtension:@"png"]];
+                if (!icon) icon = [UIImage imageWithContentsOfFile:p];
+                if (icon) break;
+            }
+            if (icon) break;
+        }
+    } @catch (NSException *e) { icon = nil; }
+    return icon;
+}
+
+static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaFilesystem(void) {
+    NSMutableArray<NSDictionary<NSString *, id> *> *out = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    NSFileManager *fm = [NSFileManager defaultManager];
+
+    NSString *jb = FTJBRootPrefix();
+    NSMutableArray<NSString *> *roots = [NSMutableArray array];
+    for (NSString *r in @[@"/var/containers/Bundle/Application",           // iOS 8+ 正确路径
+                          @"/private/var/containers/Bundle/Application",
+                          @"/var/mobile/Containers/Bundle/Application",    // 旧版兼容
+                          @"/var/jb/var/containers/Bundle/Application",    // rootless/roothide
+                          @"/var/jb/var/mobile/Containers/Bundle/Application"]) {
+        [roots addObject:r];
+        if (jb.length) [roots addObject:[jb stringByAppendingString:r]];
+    }
+
+    for (NSString *root in roots) {
+        NSArray *uuids = [fm contentsOfDirectoryAtPath:root error:nil];
+        if (!uuids.count) continue;
+        for (NSString *u in uuids) {
+            NSString *dir = [root stringByAppendingPathComponent:u];
+            NSArray *entries = [fm contentsOfDirectoryAtPath:dir error:nil];
+            for (NSString *entry in entries) {
+                if (![entry hasSuffix:@".app"]) continue;
+                NSString *appPath = [dir stringByAppendingPathComponent:entry];
+                NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
+                                      [appPath stringByAppendingPathComponent:@"Info.plist"]];
+                if (![info isKindOfClass:[NSDictionary class]]) continue;
+                NSString *bid = info[@"CFBundleIdentifier"];
+                if (!bid.length || [bid hasPrefix:@"com.apple."]) continue; // 系统自带 App 不列出
+                if ([info objectForKey:@"NSExtension"]) continue;           // App 扩展不列出
+                if ([seen containsObject:bid]) continue;
+
+                NSString *name = info[@"CFBundleDisplayName"];
+                if (![name isKindOfClass:[NSString class]] || !name.length)
+                    name = info[@"CFBundleName"];
+                if (![name isKindOfClass:[NSString class]] || !name.length) name = bid;
+
+                UIImage *icon = FTIconFromAppDir(appPath, info);
+                [out addObject:@{@"id": bid,
+                                 @"name": name,
+                                 @"icon": icon ?: [NSNull null]}];
+                [seen addObject:bid];
+            }
+        }
+    }
+    return out;
+}
+
+#pragma mark - 控制器
+
+@interface FTAppListController () <UISearchResultsUpdating>
 @property (nonatomic, strong) NSArray *allSpecifiers;
 @property (nonatomic, strong) NSArray<NSString *> *appBundleIds;
 @property (nonatomic, strong) NSDictionary *states;
+@property (nonatomic, strong) UISearchController *searchController;
 - (UITableView *)ft_safeTableView;
 - (void)ft_reloadTable;
 - (void)buildBatchBarButton;
@@ -52,29 +161,23 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"应用开关";
-
-    // 崩溃修复：roothide / Dopamine 的 libprefs 中，PSListController 运行时并不保证
-    // 响应 -tableView（编译期头文件把它声明成 UITableViewController 子类只是假象）。
-    // 直接写 self.tableView 会向 self 发送 tableView，导致
-    // "unrecognized selector sent to instance" → SIGABRT。
-    // 这里改为运行时探测 + KVC + 异常保护，拿不到就退到导航栏，绝不触碰 self.tableView。
-    UITableView *tv = [self ft_safeTableView];
-
-    CGFloat width = self.view.bounds.size.width;
-    if (width <= 0) width = [UIScreen mainScreen].bounds.size.width - 40;
-    UISearchBar *searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, width, 44)];
-    searchBar.placeholder = @"搜索应用名称或 Bundle ID";
-    searchBar.delegate = self;
-    if (tv) {
-        tv.tableHeaderView = searchBar;
-    } else {
-        searchBar.frame = CGRectMake(0, 0, 260, 44);
-        self.navigationItem.titleView = searchBar;
-    }
-
+    [self setupSearch];
     [self buildBatchBarButton];
-
     [self reloadAppSpecifiers];
+}
+
+// iOS 17 风格：搜索框收进导航栏，下拉即出，不再占一整行
+- (void)setupSearch {
+    if (@available(iOS 11.0, *)) {
+        UISearchController *sc = [[UISearchController alloc] initWithSearchResultsController:nil];
+        sc.searchResultsUpdater = self;
+        sc.obscuresBackgroundDuringPresentation = NO;
+        sc.searchBar.placeholder = @"搜索应用名称或 Bundle ID";
+        self.navigationItem.searchController = sc;
+        self.navigationItem.hidesSearchBarWhenScrolling = NO;
+        self.definesPresentationContext = YES;
+        self.searchController = sc;
+    }
 }
 
 // 导航栏「批量」入口：不依赖 libprefs 的按钮 cell 机制，保证一键全开/全关始终可用。
@@ -88,12 +191,18 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
             [weakSelf enableAllApps];
         }];
         UIAction *off = [UIAction actionWithTitle:@"全部关闭"
-                                           image:[UIImage systemImageNamed:@"xmark.circle"]
-                                      identifier:nil
-                                         handler:^(__kindof UIAction *a) {
+                                          image:[UIImage systemImageNamed:@"xmark.circle"]
+                                     identifier:nil
+                                        handler:^(__kindof UIAction *a) {
             [weakSelf disableAllApps];
         }];
-        UIMenu *menu = [UIMenu menuWithTitle:@"批量设置" children:@[on, off]];
+        UIAction *reload = [UIAction actionWithTitle:@"重新加载应用列表"
+                                              image:[UIImage systemImageNamed:@"arrow.clockwise"]
+                                         identifier:nil
+                                            handler:^(__kindof UIAction *a) {
+            [weakSelf reloadAppSpecifiers];
+        }];
+        UIMenu *menu = [UIMenu menuWithTitle:@"批量设置" children:@[on, off, reload]];
         UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithTitle:@"批量"
                                                                  style:UIBarButtonItemStylePlain
                                                                 target:nil
@@ -134,151 +243,59 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
     return [d isKindOfClass:[NSDictionary class]] ? d : @{};
 }
 
-// 兜底枚举：直接扫描 App 容器目录、读 Info.plist。
-// 部分 roothide / 特殊环境下，LSApplicationWorkspace 在设置进程里会返回空列表，
-// 导致"应用开关"页一片空白。这条路径不依赖任何私有 framework。
-+ (void)collectAppsFromBundleContainersInto:(NSMutableArray<NSDictionary *> *)apps
-                              existingIdent:(NSMutableSet<NSString *> *)existing {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSArray<NSString *> *roots = @[
-        @"/var/mobile/Containers/Bundle/Application",
-        @"/private/var/mobile/Containers/Bundle/Application",
-        @"/var/jb/var/mobile/Containers/Bundle/Application",
-    ];
-    for (NSString *root in roots) {
-        NSArray *uuids = [fm contentsOfDirectoryAtPath:root error:nil];
-        for (NSString *u in uuids) {
-            NSString *dir = [root stringByAppendingPathComponent:u];
-            for (NSString *entry in [fm contentsOfDirectoryAtPath:dir error:nil]) {
-                if (![entry hasSuffix:@".app"]) continue;
-                NSString *appPath = [dir stringByAppendingPathComponent:entry];
-                NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
-                                      [appPath stringByAppendingPathComponent:@"Info.plist"]];
-                if (![info isKindOfClass:[NSDictionary class]]) continue;
-                NSString *bid = info[@"CFBundleIdentifier"];
-                if (!bid.length || [bid hasPrefix:@"com.apple."]) continue; // 系统自带 App 不列出
-                if ([info objectForKey:@"NSExtension"]) continue;           // App 扩展不列出
-                if ([existing containsObject:bid]) continue;
-
-                NSString *name = info[@"CFBundleDisplayName"];
-                if (![name isKindOfClass:[NSString class]] || !name.length)
-                    name = info[@"CFBundleName"];
-                if (![name isKindOfClass:[NSString class]] || !name.length) name = bid;
-
-                UIImage *icon = nil;
-                @try {
-                    NSArray *iconFiles = info[@"CFBundleIcons"][@"CFBundlePrimaryIcon"][@"CFBundleIconFiles"];
-                    if (![iconFiles isKindOfClass:[NSArray class]] || !iconFiles.count) {
-                        iconFiles = info[@"CFBundleIconFiles"];
-                    }
-                    for (NSString *base in iconFiles) {
-                        if (![base isKindOfClass:[NSString class]]) continue;
-                        for (NSString *cand in @[base,
-                                                 [base stringByAppendingString:@"@2x"],
-                                                 [base stringByAppendingString:@"@3x"]]) {
-                            NSString *p = [appPath stringByAppendingPathComponent:cand];
-                            icon = [UIImage imageWithContentsOfFile:[p stringByAppendingPathExtension:@"png"]];
-                            if (!icon) icon = [UIImage imageWithContentsOfFile:p];
-                            if (icon) break;
-                        }
-                        if (icon) break;
-                    }
-                } @catch (NSException *e) { icon = nil; }
-
-                [apps addObject:@{@"id": bid, @"name": name, @"icon": icon ?: [NSNull null]}];
-                [existing addObject:bid];
-            }
-        }
-        if (apps.count) break; // 第一个可用的根目录扫到就够了
-    }
-}
-
 // 枚举已安装 App，构造 specifier
 - (void)reloadAppSpecifiers {
     self.states = [self loadStates];
 
-    NSMutableArray *apps = [NSMutableArray array];           // 每项: @{@"id":..., @"name":..., @"icon":...}
-    NSMutableArray *ids = [NSMutableArray array];
-    NSMutableSet *seen = [NSMutableSet set];
-
-    Class WSClass = objc_getClass("LSApplicationWorkspace");
-    id workspace = [WSClass respondsToSelector:@selector(defaultWorkspace)] ? [WSClass defaultWorkspace] : nil;
-    NSArray *proxies = [workspace respondsToSelector:@selector(allApplications)] ? [workspace allApplications] : @[];
-
-    for (LSApplicationProxy *p in proxies) {
-        NSString *bid = p.applicationIdentifier;
-        NSString *name = p.localizedName;
-        if (!bid.length) continue;
-        if (!name.length) name = bid;
-
-        UIImage *icon = nil;
-        // 用私有 API 取 App 图标（NSInvocation 传 3 个参数），失败则忽略
-        @try {
-            Class UIImageClass = [UIImage class];
-            SEL iconSEL = @selector(_applicationIconImageForBundleIdentifier:format:scale:);
-            if ([UIImageClass respondsToSelector:iconSEL]) {
-                NSMethodSignature *sig = [UIImageClass methodSignatureForSelector:iconSEL];
-                NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
-                [inv setSelector:iconSEL];
-                [inv setTarget:UIImageClass];
-                NSString *b = bid;
-                NSInteger format = 0;
-                CGFloat scale = [UIScreen mainScreen].scale;
-                [inv setArgument:&b atIndex:2];
-                [inv setArgument:&format atIndex:3];
-                [inv setArgument:&scale atIndex:4];
-                [inv invoke];
-                UIImage __unsafe_unretained *result = nil;
-                [inv getReturnValue:&result];
-                icon = result;
-            }
-        } @catch (NSException *e) {
-            icon = nil;
-        }
-        if (!icon) {
-            // 备用：从 bundle 的 Info.plist 解析图标
-            @try {
-                NSString *iconPath = [p.bundleURL.path stringByAppendingPathComponent:@"Info.plist"];
-                NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:iconPath];
-                NSString *iconName = info[@"CFBundleIconFile"];
-                if (!iconName.length) {
-                    NSArray *files = info[@"CFBundleIcons"][@"CFBundlePrimaryIcon"][@"CFBundleIconFiles"];
-                    iconName = files.firstObject;
-                }
-                if (iconName.length) {
-                    NSString *full = [p.bundleURL.path stringByAppendingPathComponent:iconName];
-                    icon = [UIImage imageWithContentsOfFile:full];
-                    if (!icon) {
-                        NSString *full2 = [full stringByAppendingString:@"@2x.png"];
-                        icon = [UIImage imageWithContentsOfFile:full2];
-                    }
-                }
-            } @catch (NSException *e) {
-                icon = nil;
-            }
-        }
-
-        [apps addObject:@{@"id": bid, @"name": name, @"icon": icon ?: [NSNull null]}];
-        [ids addObject:bid];
-        [seen addObject:bid];
-    }
-
-    // 兜底：workspace 枚举失败（roothide 下常见）→ 直接扫 App 容器目录
+    // 策略 1：LSApplicationWorkspace
+    NSArray<NSDictionary<NSString *, id> *> *apps = FTEnumAppsViaWorkspace();
+    // 策略 2：文件系统扫描（roothide 等环境下 workspace 常返回空）
     if (apps.count == 0) {
-        [FTAppListController collectAppsFromBundleContainersInto:apps existingIdent:seen];
-        for (NSDictionary *a in apps) [ids addObject:a[@"id"]];
+        apps = FTEnumAppsViaFilesystem();
     }
 
     // 按名称排序
-    [apps sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+    NSMutableArray *sorted = [apps mutableCopy];
+    [sorted sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"name"] compare:b[@"name"] options:NSCaseInsensitiveSearch];
     }];
-    self.appBundleIds = [apps valueForKey:@"id"];
+    apps = sorted;
+
+    NSMutableArray<NSString *> *ids = [NSMutableArray array];
+    for (NSDictionary *a in apps) [ids addObject:a[@"id"]];
+    self.appBundleIds = ids;
 
     NSMutableArray *specs = [NSMutableArray array];
 
+    if (apps.count == 0) {
+        // 空状态：给出解释 + 重试入口，而不是一片空白
+        [specs addObject:[PSSpecifier groupSpecifierWithName:
+            @"未能枚举到任何已安装应用。可能是当前越狱环境限制了设置进程的权限。"]];
+
+        PSSpecifier *retry = [PSSpecifier preferenceSpecifierNamed:@"重新加载应用列表"
+                                                            target:self
+                                                               set:NULL
+                                                               get:NULL
+                                                            detail:nil
+                                                              cell:PSButtonCell
+                                                              edit:nil];
+        FTApplyButtonAction(retry, @selector(reloadAppSpecifiers));
+        [retry setProperty:@"ft_action_reload" forKey:@"key"];
+        [specs addObject:retry];
+
+        PSSpecifier *tip = [PSSpecifier groupSpecifierWithName:
+            @"提示：也可以下拉通知中心点击「注销」（ldrestart）后重新打开设置再试；或从「批量」菜单里选「重新加载应用列表」。"];
+        [specs addObject:tip];
+
+        self.allSpecifiers = specs;
+        [self setSpecifiers:specs];
+        [self ft_reloadTable];
+        return;
+    }
+
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:
-        @"开关打开 = 插件在此 App 生效，关闭 = 不生效。默认全部开启（装上即用）。"];
+        [NSString stringWithFormat:@"已安装应用（%lu）\n开关打开 = 插件在此 App 生效，关闭 = 不生效。默认全部开启。",
+         (unsigned long)apps.count]];
     [specs addObject:group];
 
     // 一键全开 / 全关（放在 App 列表前面）
@@ -318,6 +335,7 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
                                                              edit:nil];
         [spec setProperty:bid forKey:@"key"];
         [spec setProperty:@YES forKey:@"default"]; // 默认全部开启（装上即用）
+        if (!icon) icon = [self fallbackIconForBundleID:bid];
         if (icon) [spec setProperty:icon forKey:@"iconImage"];
         [specs addObject:spec];
     }
@@ -325,6 +343,19 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
     self.allSpecifiers = specs;
     [self setSpecifiers:specs];
     [self ft_reloadTable];
+}
+
+// workspace 枚举没有图标时的备用图标（容器扫描路径已尽量取过一次）
+- (UIImage *)fallbackIconForBundleID:(NSString *)bid {
+    if (!bid.length) return nil;
+    @try {
+        SEL iconSEL = @selector(_applicationIconImageForBundleIdentifier:format:scale:);
+        if ([[UIImage class] respondsToSelector:iconSEL]) {
+            return ((UIImage *(*)(id, SEL, NSString *, NSInteger, CGFloat))objc_msgSend)
+                ([UIImage class], iconSEL, bid, 0, [UIScreen mainScreen].scale);
+        }
+    } @catch (NSException *e) {}
+    return nil;
 }
 
 // 刷新表格：setSpecifiers 在部分 libprefs 版本里不会自动 reload。
@@ -403,8 +434,9 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
 - (void)performActionForSpecifier:(PSSpecifier *)specifier {
     NSString *name = [specifier propertyForKey:@"action"];
     if ([name isKindOfClass:[NSString class]]) {
-        if ([name isEqualToString:@"enableAllApps"]) { [self enableAllApps]; return; }
+        if ([name isEqualToString:@"enableAllApps"])  { [self enableAllApps]; return; }
         if ([name isEqualToString:@"disableAllApps"]) { [self disableAllApps]; return; }
+        if ([name isEqualToString:@"reloadAppSpecifiers"]) { [self reloadAppSpecifiers]; return; }
     }
     struct objc_super su = { self, [PSListController class] };
     if ([PSListController instancesRespondToSelector:_cmd]) {
@@ -420,12 +452,10 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
         spec = specs[indexPath.row];
     }
     NSString *name = [spec propertyForKey:@"action"];
-    if ([name isKindOfClass:[NSString class]] &&
-        ([name isEqualToString:@"enableAllApps"] || [name isEqualToString:@"disableAllApps"])) {
-        if ([name isEqualToString:@"enableAllApps"]) [self enableAllApps];
-        else [self disableAllApps];
-        [tableView deselectRowAtIndexPath:indexPath animated:YES];
-        return;
+    if ([name isKindOfClass:[NSString class]]) {
+        if ([name isEqualToString:@"enableAllApps"])  { [self enableAllApps];  [tableView deselectRowAtIndexPath:indexPath animated:YES]; return; }
+        if ([name isEqualToString:@"disableAllApps"]) { [self disableAllApps]; [tableView deselectRowAtIndexPath:indexPath animated:YES]; return; }
+        if ([name isEqualToString:@"reloadAppSpecifiers"]) { [self reloadAppSpecifiers]; [tableView deselectRowAtIndexPath:indexPath animated:YES]; return; }
     }
 
     struct objc_super su = { self, [PSListController class] };
@@ -435,13 +465,8 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
 }
 
-- (void)enableAllApps {
-    [self setAllApps:YES];
-}
-
-- (void)disableAllApps {
-    [self setAllApps:NO];
-}
+- (void)enableAllApps  { [self setAllApps:YES];  }
+- (void)disableAllApps { [self setAllApps:NO]; }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
     NSString *bid = [specifier propertyForKey:@"key"];
@@ -465,15 +490,17 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
 
 #pragma mark - 搜索
 
-- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
-    if (!searchText.length) {
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    NSString *q = searchController.searchBar.text ?: @"";
+    if (q.length == 0) {
         [self setSpecifiers:self.allSpecifiers];
+        [self ft_reloadTable];
         return;
     }
-    NSString *q = searchText.lowercaseString;
+    NSString *query = q.lowercaseString;
     NSMutableArray *filtered = [NSMutableArray array];
     for (PSSpecifier *spec in self.allSpecifiers) {
-        // 安全判断是否为分组 cell，避免运行时 PSSpecifier 不响应 cellType 时崩溃
+        // 保留分组标题（过滤模式下显示一条计数说明）
         BOOL isGroup = NO;
         @try {
             if ([spec respondsToSelector:@selector(cellType)]) {
@@ -486,17 +513,19 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
             isGroup = NO;
         }
         if (isGroup) continue;
+        // 跳过按钮 cell（一键全开/全关/重试），搜索结果只保留 App 开关
+        id cellType = [spec propertyForKey:@"cell"];
+        if ([cellType isKindOfClass:[NSString class]] &&
+            [cellType isEqualToString:@"PSButtonCell"]) continue;
+
         NSString *bid = [[spec propertyForKey:@"key"] lowercaseString] ?: @"";
         NSString *name = [spec.name lowercaseString] ?: @"";
-        if ([name containsString:q] || [bid containsString:q]) {
+        if ([name containsString:query] || [bid containsString:query]) {
             [filtered addObject:spec];
         }
     }
     [self setSpecifiers:filtered];
-}
-
-- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
-    [searchBar resignFirstResponder];
+    [self ft_reloadTable];
 }
 
 @end
