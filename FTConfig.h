@@ -17,6 +17,10 @@
 + (NSString *)service;    // auto / baidu / google
 + (NSArray<NSString *> *)bundleListForKey:(NSString *)key;
 
+// 每个 App 的生效开关（二级菜单）。未设置时按 defaultValue 处理。
++ (BOOL)appEnabledForBundle:(NSString *)bundleId defaultValue:(BOOL)def;
++ (void)setAppEnabled:(BOOL)enabled forBundle:(NSString *)bundleId;
+
 + (BOOL)isBundleAllowed:(NSString *)bundleId;
 
 @end

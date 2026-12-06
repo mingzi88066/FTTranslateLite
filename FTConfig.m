@@ -109,25 +109,60 @@ static NSString *const kPrefsPathJB = @"/var/jb/var/mobile/Library/Preferences/c
     return out;
 }
 
-+ (BOOL)isBundleAllowed:(NSString *)bundleId {
-    NSString *bid = (bundleId ?: @"").lowercaseString;
+static NSString *const kAppStatesKey = @"应用启用状态";
 
++ (NSDictionary *)appStates {
+    CFStringRef domain = CFSTR("cn.llld.fyllldprefs");
+    // 强制同步磁盘，避免设置面板写入后 tweak 进程读到旧缓存
+    CFPreferencesAppSynchronize(domain);
+    CFPropertyListRef raw = CFPreferencesCopyAppValue((__bridge CFStringRef)kAppStatesKey, domain);
+    NSDictionary *d = (__bridge_transfer NSDictionary *)raw;
+    return [d isKindOfClass:[NSDictionary class]] ? d : @{};
+}
+
++ (BOOL)appEnabledForBundle:(NSString *)bundleId defaultValue:(BOOL)def {
+    if (!bundleId.length) return def;
+    id v = [self appStates][bundleId];
+    if (!v) return def;
+    if ([v isKindOfClass:[NSNumber class]]) return [v boolValue];
+    if ([v isKindOfClass:[NSString class]]) return [v boolValue];
+    return def;
+}
+
++ (void)setAppEnabled:(BOOL)enabled forBundle:(NSString *)bundleId {
+    if (!bundleId.length) return;
+    NSMutableDictionary *states = [[self appStates] mutableCopy] ?: [NSMutableDictionary dictionary];
+    states[bundleId] = @(enabled);
+    CFStringRef domain = CFSTR("cn.llld.fyllldprefs");
+    CFPreferencesSetAppValue((__bridge CFStringRef)kAppStatesKey,
+                             (__bridge CFPropertyListRef)states, domain);
+    CFPreferencesAppSynchronize(domain);
+}
+
++ (BOOL)isBundleAllowed:(NSString *)bundleId {
+    if (!bundleId.length) return NO;
+
+    NSString *bid = bundleId.lowercaseString;
     NSString *mode = [self appMode];
+
     if ([mode isEqualToString:@"whitelist"]) {
-        if (!bid.length) return NO;
+        // 白名单模式：应用列表里显式开启的 App 生效；同时兼容手填的白名单文本
+        BOOL explicitlySet = [self appEnabledForBundle:bundleId defaultValue:NO];
+        if (explicitlySet) return YES;
         for (NSString *t in [self bundleListForKey:@"白名单应用"]) {
             if ([bid isEqualToString:t] || [bid hasPrefix:[t stringByAppendingString:@"."]]) return YES;
         }
         return NO;
     }
 
+    // 非白名单模式：应用列表里被显式关闭的 App 不生效
+    if (![self appEnabledForBundle:bundleId defaultValue:YES]) return NO;
+
     if ([mode isEqualToString:@"blacklist"]) {
         for (NSString *t in [self bundleListForKey:@"文字复制过滤"]) {
             if ([bid isEqualToString:t] || [bid hasPrefix:[t stringByAppendingString:@"."]]) return NO;
         }
-        return YES;
     }
-
     return YES;
 }
 

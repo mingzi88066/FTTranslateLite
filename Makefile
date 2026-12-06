@@ -13,7 +13,7 @@ include $(THEOS_MAKE_PATH)/tweak.mk
 
 # ---- 设置面板 bundle ----
 BUNDLE_NAME = FTTranslatePrefs
-FTTranslatePrefs_FILES = prefs/FTRootListController.m
+FTTranslatePrefs_FILES = prefs/FTRootListController.m prefs/FTAppListController.m
 FTTranslatePrefs_INSTALL_PATH = /Library/PreferenceBundles
 FTTranslatePrefs_FRAMEWORKS = UIKit
 # roothide SDK 无 Preferences.framework 二进制：运行时由 PreferenceLoader 提供 PSListController

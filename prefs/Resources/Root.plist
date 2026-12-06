@@ -124,7 +124,25 @@
 			<key>label</key>
 			<string>生效应用</string>
 			<key>footerText</key>
-			<string>控制插件在哪些 App 内生效。选「仅指定应用」时只对白名单内的 App 生效；选「排除应用」时对黑名单内的 App 不生效。填 Bundle ID，多个用逗号分隔。</string>
+			<string>点进「应用开关列表」，可为每个 App 单独设置：开关开启 = 插件对该 App 生效，关闭 = 不生效。默认全部开启。</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>label</key>
+			<string>应用开关列表</string>
+			<key>detail</key>
+			<string>FTAppListController</string>
+			<key>isController</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>生效模式</string>
+			<key>footerText</key>
+			<string>选「仅指定应用生效」时，只有在应用开关列表里开启的 App 才生效；选「排除指定应用」时，仅下方黑名单里的 App 不生效。</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -149,20 +167,6 @@
 				<string>whitelist</string>
 				<string>blacklist</string>
 			</array>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSEditTextCell</string>
-			<key>label</key>
-			<string>白名单应用</string>
-			<key>key</key>
-			<string>白名单应用</string>
-			<key>default</key>
-			<string></string>
-			<key>defaults</key>
-			<string>cn.llld.fyllldprefs</string>
-			<key>placeholder</key>
-			<string>com.tencent.xin,com.ss.iphone.ugc.Aweme</string>
 		</dict>
 		<dict>
 			<key>cell</key>
