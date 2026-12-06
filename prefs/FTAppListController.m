@@ -34,12 +34,44 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
     [super viewDidLoad];
     self.title = @"白名单应用";
 
-    UISearchBar *searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44)];
+    // 崩溃修复：roothide / Dopamine 的 libprefs 中，PSListController 运行时并不保证
+    // 响应 -tableView（编译期头文件把它声明成 UITableViewController 子类只是假象）。
+    // 直接写 self.tableView 会向 self 发送 tableView，导致
+    // "unrecognized selector sent to instance" → SIGABRT。
+    // 这里改为运行时探测 + KVC + 异常保护，拿不到就退到导航栏，绝不触碰 self.tableView。
+    UITableView *tv = [self ft_safeTableView];
+
+    CGFloat width = self.view.bounds.size.width;
+    if (width <= 0) width = [UIScreen mainScreen].bounds.size.width - 40;
+    UISearchBar *searchBar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, width, 44)];
     searchBar.placeholder = @"搜索应用名称或 Bundle ID";
     searchBar.delegate = self;
-    self.tableView.tableHeaderView = searchBar;
+    if (tv) {
+        tv.tableHeaderView = searchBar;
+    } else {
+        searchBar.frame = CGRectMake(0, 0, 260, 44);
+        self.navigationItem.titleView = searchBar;
+    }
 
     [self reloadAppSpecifiers];
+}
+
+// 运行时安全地获取内部 tableView：先探测公开 getter，再退回 KVC 读 _tableView ivar。
+- (UITableView *)ft_safeTableView {
+    UITableView *tv = nil;
+    @try {
+        if ([self respondsToSelector:@selector(tableView)]) {
+            id t = [self performSelector:@selector(tableView)];
+            if ([t isKindOfClass:[UITableView class]]) tv = t;
+        }
+        if (!tv) {
+            id t = [self valueForKey:@"_tableView"];
+            if ([t isKindOfClass:[UITableView class]]) tv = t;
+        }
+    } @catch (NSException *exception) {
+        tv = nil;
+    }
+    return tv;
 }
 
 - (NSDictionary *)loadStates {
@@ -194,7 +226,19 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
     NSString *q = searchText.lowercaseString;
     NSMutableArray *filtered = [NSMutableArray array];
     for (PSSpecifier *spec in self.allSpecifiers) {
-        if (spec.cellType == PSGroupCell) continue;
+        // 安全判断是否为分组 cell，避免运行时 PSSpecifier 不响应 cellType 时崩溃
+        BOOL isGroup = NO;
+        @try {
+            if ([spec respondsToSelector:@selector(cellType)]) {
+                isGroup = (spec.cellType == PSGroupCell);
+            } else {
+                id cell = [spec propertyForKey:@"cell"];
+                isGroup = ([cell isKindOfClass:[NSString class]] && [cell isEqualToString:@"PSGroupCell"]);
+            }
+        } @catch (NSException *e) {
+            isGroup = NO;
+        }
+        if (isGroup) continue;
         NSString *bid = [[spec propertyForKey:@"key"] lowercaseString] ?: @"";
         NSString *name = [spec.name lowercaseString] ?: @"";
         if ([name containsString:q] || [bid containsString:q]) {
