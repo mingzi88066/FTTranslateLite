@@ -2,6 +2,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <stdlib.h>
+#import <dirent.h>
 
 static NSString *const kAppStatesKey = @"应用启用状态";
 static NSString *const kPrefsDomain = @"cn.ft.navtranslate";
@@ -48,29 +49,45 @@ static NSString *FTJBRootPrefix(void) {
 #pragma mark - 应用枚举
 
 // 策略 1：LSApplicationWorkspace（正常环境最快最全）
-static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaWorkspace(void) {
+// roothide 下 allApplications 常返回空，这里多探测几个候选 selector，一个不成就换下一个。
+static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaWorkspace(NSMutableArray<NSString *> *diag) {
     NSMutableArray<NSDictionary<NSString *, id> *> *out = [NSMutableArray array];
     @try {
         Class WSClass = objc_getClass("LSApplicationWorkspace");
-        if (!WSClass) return out;
+        if (!WSClass) { if (diag) [diag addObject:@"① LSApplicationWorkspace：类不存在"]; return out; }
         id workspace = [WSClass respondsToSelector:@selector(defaultWorkspace)]
                            ? [WSClass defaultWorkspace] : nil;
-        if (!workspace) return out;
-        NSArray *proxies = [workspace respondsToSelector:@selector(allApplications)]
-                                ? [workspace allApplications] : @[];
-        for (LSApplicationProxy *p in proxies) {
-            NSString *bid = p.applicationIdentifier;
-            NSString *name = p.localizedName;
-            if (!bid.length) continue;
-            if (!name.length) name = bid;
-            [out addObject:@{@"id": bid, @"name": name}];
+        if (!workspace) { if (diag) [diag addObject:@"① defaultWorkspace：为 nil"]; return out; }
+
+        NSArray *selNames = @[@"allApplications", @"installedApplications", @"availableApplications"];
+        for (NSString *selName in selNames) {
+            SEL sel = NSSelectorFromString(selName);
+            if (![workspace respondsToSelector:sel]) {
+                if (diag) [diag addObject:[NSString stringWithFormat:@"① workspace 不支持 %@", selName]];
+                continue;
+            }
+            NSArray *proxies = ((NSArray *(*)(id, SEL))objc_msgSend)(workspace, sel);
+            for (id p in proxies) {
+                NSString *bid = nil, *name = nil;
+                @try { bid = [p valueForKey:@"applicationIdentifier"]; } @catch (NSException *e) {}
+                if (!bid.length) @try { bid = [p valueForKey:@"bundleIdentifier"]; } @catch (NSException *e) {}
+                @try { name = [p valueForKey:@"localizedName"]; } @catch (NSException *e) {}
+                if (!name.length) @try { name = [p valueForKey:@"bundleDisplayName"]; } @catch (NSException *e) {}
+                if (!bid.length) continue;
+                if (!name.length) name = bid;
+                [out addObject:@{@"id": bid, @"name": name}];
+            }
+            if (diag) [diag addObject:[NSString stringWithFormat:@"① workspace.%@：%lu 条", selName, (unsigned long)out.count]];
+            if (out.count) break;
         }
-    } @catch (NSException *e) {}
+    } @catch (NSException *e) {
+        if (diag) [diag addObject:[NSString stringWithFormat:@"① workspace 异常：%@", e.reason ?: e.name]];
+    }
     return out;
 }
 
 // 策略 2：直接扫描 App 包容器目录读 Info.plist。
-// 注意：iOS 8 之后的 App 包在 /var/containers/Bundle/Application（不是 /var/mobile/...）。
+// diag 输出每条候选路径的存在性与可枚举情况，空列表时显示给用户定位问题。
 static UIImage *FTIconFromAppDir(NSString *appPath, NSDictionary *info) {
     UIImage *icon = nil;
     @try {
@@ -94,7 +111,7 @@ static UIImage *FTIconFromAppDir(NSString *appPath, NSDictionary *info) {
     return icon;
 }
 
-static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaFilesystem(void) {
+static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaFilesystem(NSMutableArray<NSString *> *diag) {
     NSMutableArray<NSDictionary<NSString *, id> *> *out = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -110,36 +127,115 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaFilesystem(void) {
         if (jb.length) [roots addObject:[jb stringByAppendingString:r]];
     }
 
+    unsigned long totalApps = 0;
     for (NSString *root in roots) {
+        BOOL isDir = NO;
+        BOOL exists = [fm fileExistsAtPath:root isDirectory:&isDir];
         NSArray *uuids = [fm contentsOfDirectoryAtPath:root error:nil];
-        if (!uuids.count) continue;
-        for (NSString *u in uuids) {
+        unsigned long found = 0;
+        if (uuids.count) {
+            for (NSString *u in uuids) {
+                NSString *dir = [root stringByAppendingPathComponent:u];
+                NSArray *entries = [fm contentsOfDirectoryAtPath:dir error:nil];
+                for (NSString *entry in entries) {
+                    if (![entry hasSuffix:@".app"]) continue;
+                    found++;
+                    NSString *appPath = [dir stringByAppendingPathComponent:entry];
+                    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
+                                          [appPath stringByAppendingPathComponent:@"Info.plist"]];
+                    if (![info isKindOfClass:[NSDictionary class]]) continue;
+                    NSString *bid = info[@"CFBundleIdentifier"];
+                    if (!bid.length || [bid hasPrefix:@"com.apple."]) continue; // 系统自带 App 不列出
+                    if ([info objectForKey:@"NSExtension"]) continue;           // App 扩展不列出
+                    if ([seen containsObject:bid]) continue;
+
+                    NSString *name = info[@"CFBundleDisplayName"];
+                    if (![name isKindOfClass:[NSString class]] || !name.length)
+                        name = info[@"CFBundleName"];
+                    if (![name isKindOfClass:[NSString class]] || !name.length) name = bid;
+
+                    UIImage *icon = FTIconFromAppDir(appPath, info);
+                    [out addObject:@{@"id": bid,
+                                     @"name": name,
+                                     @"icon": icon ?: [NSNull null]}];
+                    [seen addObject:bid];
+                }
+            }
+        }
+        totalApps += found;
+        if (diag) {
+            [diag addObject:[NSString stringWithFormat:@"② %@ 存在:%@ 目录:%lu .app:%lu",
+                             root,
+                             exists ? (isDir ? @"是" : @"文件") : @"否",
+                             (unsigned long)uuids.count, found]];
+        }
+    }
+    if (diag) [diag addObject:[NSString stringWithFormat:@"② 文件扫描合计：找到 %lu 个 .app，收录 %lu 个第三方",
+                               totalApps, (unsigned long)out.count]];
+    return out;
+}
+
+// 策略 3：C 级 opendir/readdir 扫描（绕开 NSFileManager，万一它被什么东西拦了）
+static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArray<NSString *> *diag) {
+    NSMutableArray<NSDictionary<NSString *, id> *> *out = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+
+    NSString *jb = FTJBRootPrefix();
+    NSMutableArray<NSString *> *roots = [NSMutableArray array];
+    for (NSString *r in @[@"/var/containers/Bundle/Application",
+                          @"/private/var/containers/Bundle/Application",
+                          @"/var/mobile/Containers/Bundle/Application",
+                          @"/var/jb/var/containers/Bundle/Application",
+                          @"/var/jb/var/mobile/Containers/Bundle/Application"]) {
+        [roots addObject:r];
+        if (jb.length) [roots addObject:[jb stringByAppendingString:r]];
+    }
+
+    unsigned long totalApps = 0;
+    for (NSString *root in roots) {
+        DIR *d = opendir(root.fileSystemRepresentation);
+        if (!d) {
+            if (diag) [diag addObject:[NSString stringWithFormat:@"③ opendir %@ 失败 errno=%d", root, errno]];
+            continue;
+        }
+        unsigned long found = 0;
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL) {
+            NSString *u = [NSString stringWithUTF8String:de->d_name];
+            if (u.length <= 2 || [u hasPrefix:@"."]) continue;
             NSString *dir = [root stringByAppendingPathComponent:u];
-            NSArray *entries = [fm contentsOfDirectoryAtPath:dir error:nil];
-            for (NSString *entry in entries) {
+            DIR *d2 = opendir(dir.fileSystemRepresentation);
+            if (!d2) continue;
+            struct dirent *de2;
+            while ((de2 = readdir(d2)) != NULL) {
+                NSString *entry = [NSString stringWithUTF8String:de2->d_name];
                 if (![entry hasSuffix:@".app"]) continue;
+                found++;
                 NSString *appPath = [dir stringByAppendingPathComponent:entry];
                 NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
                                       [appPath stringByAppendingPathComponent:@"Info.plist"]];
                 if (![info isKindOfClass:[NSDictionary class]]) continue;
                 NSString *bid = info[@"CFBundleIdentifier"];
-                if (!bid.length || [bid hasPrefix:@"com.apple."]) continue; // 系统自带 App 不列出
-                if ([info objectForKey:@"NSExtension"]) continue;           // App 扩展不列出
+                if (!bid.length || [bid hasPrefix:@"com.apple."]) continue;
+                if ([info objectForKey:@"NSExtension"]) continue;
                 if ([seen containsObject:bid]) continue;
 
                 NSString *name = info[@"CFBundleDisplayName"];
                 if (![name isKindOfClass:[NSString class]] || !name.length)
                     name = info[@"CFBundleName"];
                 if (![name isKindOfClass:[NSString class]] || !name.length) name = bid;
-
                 UIImage *icon = FTIconFromAppDir(appPath, info);
-                [out addObject:@{@"id": bid,
-                                 @"name": name,
-                                 @"icon": icon ?: [NSNull null]}];
+                [out addObject:@{@"id": bid, @"name": name, @"icon": icon ?: [NSNull null]}];
                 [seen addObject:bid];
             }
+            closedir(d2);
         }
+        closedir(d);
+        totalApps += found;
+        if (diag) [diag addObject:[NSString stringWithFormat:@"③ opendir %@ 成功，.app:%lu", root, found]];
     }
+    if (diag) [diag addObject:[NSString stringWithFormat:@"③ dirent 扫描合计：找到 %lu 个 .app，收录 %lu 个第三方",
+                               totalApps, (unsigned long)out.count]];
     return out;
 }
 
@@ -247,12 +343,11 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaFilesystem(void) {
 - (void)reloadAppSpecifiers {
     self.states = [self loadStates];
 
-    // 策略 1：LSApplicationWorkspace
-    NSArray<NSDictionary<NSString *, id> *> *apps = FTEnumAppsViaWorkspace();
-    // 策略 2：文件系统扫描（roothide 等环境下 workspace 常返回空）
-    if (apps.count == 0) {
-        apps = FTEnumAppsViaFilesystem();
-    }
+    // 逐级尝试三条策略，诊断信息实时记录，枚举失败时直接显示在页面上
+    NSMutableArray<NSString *> *diag = [NSMutableArray array];
+    NSArray<NSDictionary<NSString *, id> *> *apps = FTEnumAppsViaWorkspace(diag);
+    if (apps.count == 0) apps = FTEnumAppsViaFilesystem(diag);
+    if (apps.count == 0) apps = FTEnumAppsViaDirent(diag);
 
     // 按名称排序
     NSMutableArray *sorted = [apps mutableCopy];
@@ -268,9 +363,10 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaFilesystem(void) {
     NSMutableArray *specs = [NSMutableArray array];
 
     if (apps.count == 0) {
-        // 空状态：给出解释 + 重试入口，而不是一片空白
+        // 空状态：三条策略的诊断详情直接显示出来，用户截图即可定位
+        NSString *diagText = [diag componentsJoinedByString:@"\n"];
         [specs addObject:[PSSpecifier groupSpecifierWithName:
-            @"未能枚举到任何已安装应用。可能是当前越狱环境限制了设置进程的权限。"]];
+            [NSString stringWithFormat:@"未能枚举到任何已安装应用。诊断信息：\n%@", diagText]]];
 
         PSSpecifier *retry = [PSSpecifier preferenceSpecifierNamed:@"重新加载应用列表"
                                                             target:self
