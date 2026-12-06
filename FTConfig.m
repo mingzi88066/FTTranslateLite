@@ -1,7 +1,7 @@
 #import "FTConfig.h"
 
-static NSString *const kPrefsPath = @"/var/mobile/Library/Preferences/cn.llld.fyllldprefs.plist";
-static NSString *const kPrefsPathJB = @"/var/jb/var/mobile/Library/Preferences/cn.llld.fyllldprefs.plist";
+static NSString *const kPrefsPath = @"/var/mobile/Library/Preferences/cn.ft.navtranslate.plist";
+static NSString *const kPrefsPathJB = @"/var/jb/var/mobile/Library/Preferences/cn.ft.navtranslate.plist";
 
 @implementation FTConfig
 
@@ -112,7 +112,7 @@ static NSString *const kPrefsPathJB = @"/var/jb/var/mobile/Library/Preferences/c
 static NSString *const kAppStatesKey = @"应用启用状态";
 
 + (NSDictionary *)appStates {
-    CFStringRef domain = CFSTR("cn.llld.fyllldprefs");
+    CFStringRef domain = CFSTR("cn.ft.navtranslate");
     // 强制同步磁盘，避免设置面板写入后 tweak 进程读到旧缓存
     CFPreferencesAppSynchronize(domain);
     CFPropertyListRef raw = CFPreferencesCopyAppValue((__bridge CFStringRef)kAppStatesKey, domain);
@@ -133,7 +133,7 @@ static NSString *const kAppStatesKey = @"应用启用状态";
     if (!bundleId.length) return;
     NSMutableDictionary *states = [[self appStates] mutableCopy] ?: [NSMutableDictionary dictionary];
     states[bundleId] = @(enabled);
-    CFStringRef domain = CFSTR("cn.llld.fyllldprefs");
+    CFStringRef domain = CFSTR("cn.ft.navtranslate");
     CFPreferencesSetAppValue((__bridge CFStringRef)kAppStatesKey,
                              (__bridge CFPropertyListRef)states, domain);
     CFPreferencesAppSynchronize(domain);
@@ -146,7 +146,7 @@ static NSString *const kAppStatesKey = @"应用启用状态";
             states[bid] = @(enabled);
         }
     }
-    CFStringRef domain = CFSTR("cn.llld.fyllldprefs");
+    CFStringRef domain = CFSTR("cn.ft.navtranslate");
     CFPreferencesSetAppValue((__bridge CFStringRef)kAppStatesKey,
                              (__bridge CFPropertyListRef)states, domain);
     CFPreferencesAppSynchronize(domain);
@@ -170,16 +170,16 @@ static void FTReplaceMapInvalidate(CFNotificationCenterRef center, void *observe
     dispatch_once(&onceToken, ^{
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                                         NULL, FTReplaceMapInvalidate,
-                                        CFSTR("cn.llld.fyllldprefs.changed"), NULL,
+                                        CFSTR("cn.ft.navtranslate.changed"), NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
     });
 
-    CFStringRef domain = CFSTR("cn.llld.fyllldprefs");
+    CFStringRef domain = CFSTR("cn.ft.navtranslate");
     CFPreferencesAppSynchronize(domain);
     // 用文件 mtime 作为缓存有效性的轻量判断
     NSString *path = nil;
-    for (NSString *p in @[@"/var/mobile/Library/Preferences/cn.llld.fyllldprefs.plist",
-                          @"/var/jb/var/mobile/Library/Preferences/cn.llld.fyllldprefs.plist"]) {
+    for (NSString *p in @[@"/var/mobile/Library/Preferences/cn.ft.navtranslate.plist",
+                          @"/var/jb/var/mobile/Library/Preferences/cn.ft.navtranslate.plist"]) {
         if ([[NSFileManager defaultManager] fileExistsAtPath:p]) { path = p; break; }
     }
     NSTimeInterval mtime = 0;
@@ -210,12 +210,12 @@ static void FTReplaceMapInvalidate(CFNotificationCenterRef center, void *observe
     NSMutableDictionary *m = [[self replaceMap] mutableCopy] ?: [NSMutableDictionary dictionary];
     m[key] = translated;
     gReplaceMapCache = [m copy];
-    CFStringRef domain = CFSTR("cn.llld.fyllldprefs");
+    CFStringRef domain = CFSTR("cn.ft.navtranslate");
     CFPreferencesSetAppValue((__bridge CFStringRef)kReplaceMapKey,
                              (__bridge CFPropertyListRef)m, domain);
     CFPreferencesAppSynchronize(domain);
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                         CFSTR("cn.llld.fyllldprefs.changed"),
+                                         CFSTR("cn.ft.navtranslate.changed"),
                                          NULL, NULL, true);
 }
 
@@ -223,7 +223,7 @@ static void FTReplaceMapInvalidate(CFNotificationCenterRef center, void *observe
 // 之后即使代码默认全开，isBundleAllowed 仍会全部判为不生效（静默失效）。
 // 这里检测"条目很多且全是关闭"，清空一次并打标记，只做一回。
 + (void)migrateClearAllOffIfNeeded {
-    CFStringRef domain = CFSTR("cn.llld.fyllldprefs");
+    CFStringRef domain = CFSTR("cn.ft.navtranslate");
     CFPreferencesAppSynchronize(domain);
 
     CFPropertyListRef doneRaw = CFPreferencesCopyAppValue(CFSTR("v2_cleared_all_off"), domain);
@@ -252,7 +252,7 @@ static void FTReplaceMapInvalidate(CFNotificationCenterRef center, void *observe
 
     if (cleared) {
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                             CFSTR("cn.llld.fyllldprefs.changed"),
+                                             CFSTR("cn.ft.navtranslate.changed"),
                                              NULL, NULL, YES);
     }
 }

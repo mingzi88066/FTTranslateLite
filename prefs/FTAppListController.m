@@ -3,7 +3,7 @@
 #import <objc/message.h>
 
 static NSString *const kAppStatesKey = @"应用启用状态";
-static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
+static NSString *const kPrefsDomain = @"cn.ft.navtranslate";
 
 // 给 PSButtonCell 挂动作。
 // 关键：libprefs 的 PSSpecifier 真正读的是 `SEL action` 这个 ivar（-action / -setAction:），
@@ -292,7 +292,7 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
                              (__bridge CFPropertyListRef)states, domain);
     CFPreferencesAppSynchronize(domain);
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                          CFSTR("cn.llld.fyllldprefs.changed"),
+                                          CFSTR("cn.ft.navtranslate.changed"),
                                           NULL, NULL, true);
 
     // 一键操作后只需刷新开关状态，不必重新枚举整个 App 列表（那样会卡好几秒）
@@ -392,7 +392,7 @@ static void FTApplyButtonAction(PSSpecifier *spec, SEL action) {
 
     // 通知 tweak 进程重新读取偏好（无需重启 App）
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                          CFSTR("cn.llld.fyllldprefs.changed"),
+                                          CFSTR("cn.ft.navtranslate.changed"),
                                           NULL, NULL, true);
 }
 

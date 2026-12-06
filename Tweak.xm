@@ -196,7 +196,7 @@ static void FTReplaceAllowInvalidate(CFNotificationCenterRef center, void *obser
 
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                                         NULL, FTReplaceAllowInvalidate,
-                                        CFSTR("cn.llld.fyllldprefs.changed"), NULL,
+                                        CFSTR("cn.ft.navtranslate.changed"), NULL,
                                         CFNotificationSuspensionBehaviorDeliverImmediately);
 
         [[NSNotificationCenter defaultCenter] addObserverForName:UIPasteboardChangedNotification

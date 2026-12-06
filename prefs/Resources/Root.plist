@@ -22,7 +22,7 @@
 			<key>default</key>
 			<true/>
 			<key>defaults</key>
-			<string>cn.llld.fyllldprefs</string>
+			<string>cn.ft.navtranslate</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -34,7 +34,7 @@
 			<key>default</key>
 			<true/>
 			<key>defaults</key>
-			<string>cn.llld.fyllldprefs</string>
+			<string>cn.ft.navtranslate</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -46,7 +46,7 @@
 			<key>default</key>
 			<true/>
 			<key>defaults</key>
-			<string>cn.llld.fyllldprefs</string>
+			<string>cn.ft.navtranslate</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -58,7 +58,7 @@
 			<key>default</key>
 			<string>zh</string>
 			<key>defaults</key>
-			<string>cn.llld.fyllldprefs</string>
+			<string>cn.ft.navtranslate</string>
 			<key>placeholder</key>
 			<string>zh / en / ja …</string>
 		</dict>
@@ -80,7 +80,7 @@
 			<key>default</key>
 			<string>auto</string>
 			<key>defaults</key>
-			<string>cn.llld.fyllldprefs</string>
+			<string>cn.ft.navtranslate</string>
 			<key>titles</key>
 			<array>
 				<string>自动（推荐）</string>
@@ -104,7 +104,7 @@
 			<key>default</key>
 			<string></string>
 			<key>defaults</key>
-			<string>cn.llld.fyllldprefs</string>
+			<string>cn.ft.navtranslate</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -116,7 +116,7 @@
 			<key>default</key>
 			<string></string>
 			<key>defaults</key>
-			<string>cn.llld.fyllldprefs</string>
+			<string>cn.ft.navtranslate</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -154,7 +154,7 @@
 			<key>default</key>
 			<string>all</string>
 			<key>defaults</key>
-			<string>cn.llld.fyllldprefs</string>
+			<string>cn.ft.navtranslate</string>
 			<key>titles</key>
 			<array>
 				<string>所有应用（默认）</string>
@@ -186,7 +186,7 @@
 			<key>default</key>
 			<string></string>
 			<key>defaults</key>
-			<string>cn.llld.fyllldprefs</string>
+			<string>cn.ft.navtranslate</string>
 		</dict>
 	</array>
 	<key>title</key>

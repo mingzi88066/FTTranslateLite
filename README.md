@@ -1,4 +1,4 @@
-# FT 翻译增强 Lite
+# FT 翻译导航 Pro
 
 对 `FT悬浮文本增强替换翻译汉化 2.3.1-3`（`cn.llld.qsyy`）的逆向复刻版，只保留「长按复制 → 翻译悬浮窗 → 复制原文 / 复制译文 / 浏览器 / 导航 / Filza」这条主链路，代码全部重写，可编译为无根（rootless）包，并带 `roothide` 自动补丁软链，可直接装在隐根（roothide）环境。
 
@@ -159,7 +159,7 @@ make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
 > 本地构建 roothide 包需要使用 `roothide/theos`（`git clone --recursive https://github.com/roothide/theos.git ~/theos`），官方 theos 无 roothide 方案。
 > 若要用官方 theos 构建无根包，改为 `THEOS_PACKAGE_SCHEME=rootless`。
 
-产物：`packages/com.ft.translate.lite_1.0.0_iphoneos-arm64.deb`（rootless）或 `iphoneos-arm64e`（roothide）。
+产物：`packages/com.ft.navtranslate.pro_1.0.0_iphoneos-arm64.deb`（rootless）或 `iphoneos-arm64e`（roothide）。
 
 ## 四、安装
 

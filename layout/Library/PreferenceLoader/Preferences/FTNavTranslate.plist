@@ -5,7 +5,7 @@
 	<key>entry</key>
 	<dict>
 		<key>bundle</key>
-		<string>FTTranslatePrefs</string>
+		<string>FTNavTranslatePrefs</string>
 		<key>cell</key>
 		<string>PSLinkCell</string>
 		<key>detail</key>
@@ -13,7 +13,7 @@
 		<key>isController</key>
 		<true/>
 		<key>label</key>
-		<string>FT 翻译增强</string>
+		<string>FT 翻译导航 Pro</string>
 	</dict>
 </dict>
 </plist>

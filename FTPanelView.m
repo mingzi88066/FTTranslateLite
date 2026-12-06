@@ -6,37 +6,6 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
-// 判断某个 App 是否已安装（走 LSApplicationWorkspace 私有接口）。
-// 不能用 canOpenURL:，因为 tweak 注入宿主 App，没有自己的 LSApplicationQueriesSchemes，
-// 对任意 scheme 都会返回 NO（即使高德已装）。
-static BOOL FTPanelAppInstalled(NSString *bundleId) {
-    if (!bundleId.length) return NO;
-    Class WS = NSClassFromString(@"LSApplicationWorkspace");
-    if (!WS) return NO;
-
-    id ws = nil;
-    @try { ws = ((id (*)(id, SEL))objc_msgSend)(WS, NSSelectorFromString(@"defaultWorkspace")); }
-    @catch (NSException *e) { ws = nil; }
-    if (!ws) return NO;
-
-    SEL s1 = NSSelectorFromString(@"applicationIsInstalled:");
-    if ([ws respondsToSelector:s1]) {
-        @try {
-            BOOL r = ((BOOL (*)(id, SEL, NSString *))objc_msgSend)(ws, s1, bundleId);
-            return r;
-        } @catch (NSException *e) {}
-    }
-
-    SEL s2 = NSSelectorFromString(@"applicationProxyForIdentifier:");
-    if ([ws respondsToSelector:s2]) {
-        @try {
-            id proxy = ((id (*)(id, SEL, NSString *))objc_msgSend)(ws, s2, bundleId);
-            return proxy != nil;
-        } @catch (NSException *e) {}
-    }
-    return NO;
-}
-
 // 越狱环境更可靠的打开方式：LSApplicationWorkspace 的 openSensitiveURL。
 // 与 UIApplication openURL 不同，它不受 LSApplicationQueriesSchemes 白名单限制，
 // 且能同步返回是否真的发起了跳转（未安装时返回 NO），适合判断"高德有没有打开"。
@@ -54,24 +23,6 @@ static BOOL FTPanelOpenURLSensitive(NSURL *url) {
     if (![ws respondsToSelector:sel]) return NO;
     @try {
         return ((BOOL (*)(id, SEL, id, id))objc_msgSend)(ws, sel, url, nil);
-    } @catch (NSException *e) { return NO; }
-}
-
-// 兜底：直接按 bundle id 拉起 App（不带任何参数），用于 scheme 全部失效时。
-static BOOL FTPanelOpenAppByBundleID(NSString *bundleId) {
-    if (!bundleId.length) return NO;
-    Class WS = NSClassFromString(@"LSApplicationWorkspace");
-    if (!WS) return NO;
-
-    id ws = nil;
-    @try { ws = ((id (*)(id, SEL))objc_msgSend)(WS, NSSelectorFromString(@"defaultWorkspace")); }
-    @catch (NSException *e) { ws = nil; }
-    if (!ws) return NO;
-
-    SEL sel = NSSelectorFromString(@"openApplicationWithBundleID:");
-    if (![ws respondsToSelector:sel]) return NO;
-    @try {
-        return ((BOOL (*)(id, SEL, id))objc_msgSend)(ws, sel, bundleId);
     } @catch (NSException *e) { return NO; }
 }
 
@@ -478,31 +429,27 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
     if (!text.length) return;
     NSString *q = [self encoded:text];
 
-    // 高德候选：先关键词搜索（用户点"路线"即可导航），再试关键词直达导航，最后 amapuri 别名。
+    // 候选顺序（官方 URI API：https://lbs.amap.com/api/amap-mobile/guide/ios/route）：
+    // 1) path 路线规划：带目的地名称，高德会直接进入"选路线 → 开始导航"页
+    // 2) poi  地点搜索：落在目的地详情页，可点"导航"
+    // 3) keywordNavi 关键字直达导航（兼容旧版本高德）
+    // 注意：不要加入 Android 的 amapuri:// scheme —— 高德 iOS 端不认识它，
+    // 连发多个 scheme 时高德启动后收到的是这个无效 URL，最终就停在首页。
     NSArray<NSString *> *cands = @[
         [NSString stringWithFormat:
-            @"iosamap://poi?sourceApplication=FTTranslateLite&keywords=%@&dev=0", q],
+            @"iosamap://path?sourceApplication=FTNavTranslate&dname=%@&dev=0&t=0", q],
         [NSString stringWithFormat:
-            @"iosamap://keywordNavi?sourceApplication=FTTranslateLite&keyword=%@&style=2", q],
+            @"iosamap://poi?sourceApplication=FTNavTranslate&name=%@&keywords=%@&dev=0", q, q],
         [NSString stringWithFormat:
-            @"iosamap://path?sourceApplication=FTTranslateLite&dname=%@&dev=0&t=0", q],
-        [NSString stringWithFormat:
-            @"amapuri://poi?sourceApplication=FTTranslateLite&keywords=%@&dev=0", q],
+            @"iosamap://keywordNavi?sourceApplication=FTNavTranslate&keyword=%@&style=2", q],
     ];
     [self tryMapsCandidates:cands at:0 query:q];
 }
 
 - (void)tryMapsCandidates:(NSArray<NSString *> *)cands at:(NSUInteger)idx query:(NSString *)q {
     if (idx >= cands.count) {
-        // scheme 全部失效 -> 直接拉起高德首页（不带关键词），最后才是系统地图
-        if (FTPanelOpenAppByBundleID(@"com.autonavi.amap")) {
-            [self toast:@"已打开高德地图（请手动输入目的地）"];
-            return;
-        }
-        NSString *tip = FTPanelAppInstalled(@"com.autonavi.amap")
-            ? @"高德未响应，已改用系统地图"
-            : @"未检测到高德地图，已改用系统地图";
-        [self toast:tip];
+        // scheme 全部失效 -> 用系统地图直接搜索目的地（不要裸拉高德首页）
+        [self toast:@"高德未响应，已改用系统地图"];
         [self openAppleMapsQuery:q];
         return;
     }
@@ -510,29 +457,35 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
     NSURL *u = [NSURL URLWithString:cands[idx]];
     if (!u) { [self tryMapsCandidates:cands at:idx + 1 query:q]; return; }
 
-    // 1) 私有接口：同步返回 YES 基本可确认已跳转；仍做一次状态校验，防止"返回 YES 但没起来"
-    if (FTPanelOpenURLSensitive(u)) {
-        [self toast:@"正在打开高德地图"];
-        __weak typeof(self) weakSelf2 = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
-            [weakSelf2 tryMapsCandidates:cands at:idx + 1 query:q];
-        });
-        return;
-    }
-
-    // 2) 标准 openURL：completion 的 ok 在部分系统/场景下不可信，
-    //    因此即使 ok == NO 也不立刻回退，而是等 1 秒看 App 是否真的被切到后台。
     __weak typeof(self) weakSelf = self;
-    [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL ok) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            UIApplicationState st = [UIApplication sharedApplication].applicationState;
-            if (st != UIApplicationStateActive) return; // 已切走，说明高德起来了
+
+    // 1) 私有接口：不受 LSApplicationQueriesSchemes 白名单限制，未安装时同步返回 NO
+    if (!FTPanelOpenURLSensitive(u)) {
+        // 2) 标准 openURL 兜底
+        [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+    }
+    [self toast:@"正在打开高德地图"];
+
+    // 轮询 applicationState，最长 4 秒：只要高德把当前 App 切到后台就算成功。
+    // 高德冷启动经常超过 2 秒，之前只等 1.2 秒就发下一个 scheme，
+    // 结果高德真正启动后收到的是最后一个（无效的）URL，于是只落在首页。
+    __block NSInteger elapsed = 0;
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                                     dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, DISPATCH_TIME_NOW,
+                              (int64_t)(0.25 * NSEC_PER_SEC), 0);
+    dispatch_source_set_event_handler(timer, ^{
+        elapsed += 250;
+        if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+            dispatch_source_cancel(timer);   // 已切到高德，成功
+            return;
+        }
+        if (elapsed >= 4000) {
+            dispatch_source_cancel(timer);
             [weakSelf tryMapsCandidates:cands at:idx + 1 query:q];
-        });
-    }];
+        }
+    });
+    dispatch_resume(timer);
 }
 
 - (void)openFilza {
