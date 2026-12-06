@@ -219,6 +219,44 @@ static void FTReplaceMapInvalidate(CFNotificationCenterRef center, void *observe
                                          NULL, NULL, true);
 }
 
+// 一次性迁移：用户若点过"一键全部关闭"，plist 里会留下一整片 false，
+// 之后即使代码默认全开，isBundleAllowed 仍会全部判为不生效（静默失效）。
+// 这里检测"条目很多且全是关闭"，清空一次并打标记，只做一回。
++ (void)migrateClearAllOffIfNeeded {
+    CFStringRef domain = CFSTR("cn.llld.fyllldprefs");
+    CFPreferencesAppSynchronize(domain);
+
+    CFPropertyListRef doneRaw = CFPreferencesCopyAppValue(CFSTR("v2_cleared_all_off"), domain);
+    BOOL done = [(__bridge_transfer NSNumber *)doneRaw boolValue];
+    if (done) return;
+
+    NSDictionary *states = [self appStates];
+    BOOL cleared = NO;
+    if (states.count >= 5) {          // 至少 5 条才算"一键全关"批量写入
+        BOOL allOff = YES;
+        for (id v in states.allValues) {
+            if ([v respondsToSelector:@selector(boolValue)] && [v boolValue]) {
+                allOff = NO;
+                break;
+            }
+        }
+        if (allOff) {
+            CFPreferencesSetAppValue((__bridge CFStringRef)kAppStatesKey, NULL, domain);
+            cleared = YES;
+        }
+    }
+
+    CFPreferencesSetAppValue(CFSTR("v2_cleared_all_off"),
+                             (__bridge CFPropertyListRef)@YES, domain);
+    CFPreferencesAppSynchronize(domain);
+
+    if (cleared) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFSTR("cn.llld.fyllldprefs.changed"),
+                                             NULL, NULL, YES);
+    }
+}
+
 + (BOOL)isBundleAllowed:(NSString *)bundleId {
     if (!bundleId.length) return NO;
 

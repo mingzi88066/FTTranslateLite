@@ -220,12 +220,35 @@ static NSTimeInterval gLastFireTime = 0;
     return [texts componentsJoinedByString:@" "];
 }
 
-// 兼容旧调用
+// 兼容旧调用：无坐标场景（精准挂载路径），自身取不到就向上找容器
 + (NSString *)textForView:(UIView *)view {
+    if (!view) return nil;
+
     NSString *t = [self directTextOfView:view];
     if (t.length) return t;
     t = [self accessibilityTextOfView:view];
     if (t.length) return t;
+
+    UIView *v = view.superview;
+    NSInteger d = 0;
+    while (v && d < 14) {
+        t = [self accessibilityTextOfView:v];
+        if (t.length) return t;
+
+        NSString *cls = NSStringFromClass([v class]);
+        BOOL isContainer = [v isKindOfClass:[UITableViewCell class]] ||
+                           [v isKindOfClass:[UICollectionViewCell class]] ||
+                           [cls containsString:@"Cell"] ||
+                           [cls containsString:@"Hosting"] ||
+                           [cls containsString:@"Row"];
+        if (isContainer) {
+            t = [self collectTextInTree:v];
+            if (t.length) return t;
+            break;
+        }
+        v = v.superview;
+        d++;
+    }
     return [self collectTextInTree:view];
 }
 
@@ -343,9 +366,21 @@ static NSTimeInterval gLastFireTime = 0;
 
 #pragma mark - 窗口级长按（覆盖 SwiftUI / 自绘文本）
 
-+ (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+// 手势 delegate 用真正的实例（类对象做 weak delegate 有歧义，部分系统版本不回调）
++ (instancetype)shared {
+    static FTEngine *s = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [[FTEngine alloc] init]; });
+    return s;
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
 shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
     return YES; // 旁听，不和 App 自己的手势抢
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    return YES;
 }
 
 + (void)attachWindowLongPress:(UIWindow *)window {
@@ -358,12 +393,12 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
     UILongPressGestureRecognizer *press =
         [[UILongPressGestureRecognizer alloc] initWithTarget:[FTEngine class]
                                                      action:@selector(handleWindowLongPress:)];
-    press.minimumPressDuration = 0.5;
-    press.allowableMovement = 15;
+    press.minimumPressDuration = 0.4;
+    press.allowableMovement = 20;
     press.cancelsTouchesInView = NO;  // 不影响 App 原有交互
     press.delaysTouchesBegan = NO;
     press.delaysTouchesEnded = NO;
-    press.delegate = (id)[FTEngine class];
+    press.delegate = (id)[FTEngine shared];
     press.name = @"ft.window.longpress";
     [window addGestureRecognizer:press];
 }
@@ -392,11 +427,19 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
 
     CGPoint p = [g locationInView:window];
     UIView *hit = [window hitTest:p withEvent:nil];
-    if (!hit) return;
-    if ([self isInPanel:hit]) return;
-    if ([self isInTextEditor:hit]) return;
 
-    NSString *text = [self textAtPoint:p inWindow:window hitView:hit];
+    if (hit && [self isInPanel:hit]) return;
+    if (hit && [self isInTextEditor:hit]) return;
+
+    NSString *text = nil;
+    if (hit) {
+        text = [self textAtPoint:p inWindow:window hitView:hit];
+    }
+    if (!text.length) {
+        // hitTest 拿不到（视图不参与交互）时，直接在窗口树里按坐标找文字
+        text = [self textInSubtreeOf:window atPoint:p depth:0];
+    }
+
     text = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!text.length || text.length > 4000) return;
     if ([text isEqualToString:@"按住 说话"] || [text isEqualToString:@"提出问题"]) return;

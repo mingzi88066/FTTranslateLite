@@ -63,6 +63,32 @@ static void FTReplaceAllowInvalidate(CFNotificationCenterRef center, void *obser
 // SwiftUI 的文本由 DisplayList.CGDrawingView 直接绘制，不是 UILabel，而且它的父类
 // 自己实现了 didMoveToSuperview，hook UIView 根本拦不到。
 // 因此改为窗口级旁听长按手势：命中点用 hitTest 定位，再用几何+无障碍提取文字。
+// 在窗口真正显示时补装一次，保证手势一定挂上（比只靠通知可靠）。
+%hook UIWindow
+
+- (void)makeKeyAndVisible {
+    %orig;
+    [FTEngine attachWindowLongPress:self];
+}
+
+%end
+
+// 双保险：SwiftUI 的绘制视图用 didMoveToWindow 挂精准手势。
+// （didMoveToSuperview 会被 SwiftUI 的 PlatformView 自己实现，hook 不到；
+//  didMoveToWindow 被 override 的概率低很多。）
+%hook UIView
+
+- (void)didMoveToWindow {
+    %orig;
+    if (!self.window) return;
+    const char *n = object_getClassName(self);
+    if (n && strstr(n, "CGDrawingView")) {
+        [FTEngine attachLongPressToView:self];
+    }
+}
+
+%end
+
 %hook UIMenuController
 
 - (void)setMenuItems:(NSArray *)menuItems {
@@ -164,6 +190,9 @@ static void FTReplaceAllowInvalidate(CFNotificationCenterRef center, void *obser
         class_addMethod([UITextField class], @selector(ftTranslateSelection:),
                         (IMP)FTTranslateSelectionIMP, "v@:@");
         FTInstallMenuItems();
+
+        // 若之前点过「一键全部关闭」，清掉那片 false，否则整套插件会静默失效
+        [FTConfig migrateClearAllOffIfNeeded];
 
         CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
                                         NULL, FTReplaceAllowInvalidate,

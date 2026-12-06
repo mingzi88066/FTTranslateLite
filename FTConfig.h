@@ -24,6 +24,10 @@
 
 + (BOOL)isBundleAllowed:(NSString *)bundleId;
 
+// 一次性迁移：若检测到"应用启用状态"里全部是关闭（用户点过一键全关），
+// 清空一次，避免升级后整套插件静默失效。只执行一次。
++ (void)migrateClearAllOffIfNeeded;
+
 // 文本替换映射（原文 -> 译文），持久化；UILabel setText: 时自动套用。
 + (NSDictionary *)replaceMap;
 + (NSString *)replacementForText:(NSString *)text;
