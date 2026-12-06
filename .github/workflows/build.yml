@@ -43,3 +43,20 @@ jobs:
           name: ft-translate-deb-roothide
           path: packages/*.deb
           if-no-files-found: error
+
+      # 把 deb 以 base64 写回仓库，便于用 Contents API 读取（artifact 下载域名常被网络拦截）
+      - name: Publish deb base64 to repo
+        if: success()
+        run: |
+          set -e
+          mkdir -p dist
+          deb=$(ls packages/*.deb | head -n 1)
+          base64 -i "$deb" -o dist/latest.deb.b64
+          basename "$deb" > dist/latest.name
+          md5 -q "$deb" > dist/latest.md5
+          ls -l dist
+          git config user.name "ft-bot"
+          git config user.email "ft-bot@users.noreply.github.com"
+          git add dist
+          git commit -m "chore: publish deb base64 [skip ci]" || echo "nothing to commit"
+          git push origin HEAD:main || echo "push skipped"
