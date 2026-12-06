@@ -158,8 +158,31 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
     NSMutableArray *specs = [NSMutableArray array];
 
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:
-        @"开关开启 = 插件对该 App 生效；关闭 = 不生效。默认全部开启。"];
+        @"默认全部关闭。开启某 App 后插件才对它生效；也可一键全开 / 全关。"];
     [specs addObject:group];
+
+    // 一键全开 / 全关（放在 App 列表前面）
+    PSSpecifier *allOn = [PSSpecifier preferenceSpecifierNamed:@"一键全部开启"
+                                                        target:self
+                                                           set:NULL
+                                                           get:NULL
+                                                        detail:nil
+                                                          cell:PSButtonCell
+                                                          edit:nil];
+    [allOn setProperty:@"enableAllApps" forKey:@"action"];
+    [allOn setProperty:@"ft_action_all_on" forKey:@"key"];
+    [specs addObject:allOn];
+
+    PSSpecifier *allOff = [PSSpecifier preferenceSpecifierNamed:@"一键全部关闭"
+                                                         target:self
+                                                            set:NULL
+                                                            get:NULL
+                                                         detail:nil
+                                                           cell:PSButtonCell
+                                                           edit:nil];
+    [allOff setProperty:@"disableAllApps" forKey:@"action"];
+    [allOff setProperty:@"ft_action_all_off" forKey:@"key"];
+    [specs addObject:allOff];
 
     for (NSDictionary *app in apps) {
         NSString *bid = app[@"id"];
@@ -174,7 +197,7 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
                                                              cell:PSSwitchCell
                                                              edit:nil];
         [spec setProperty:bid forKey:@"key"];
-        [spec setProperty:@YES forKey:@"default"];
+        [spec setProperty:@NO forKey:@"default"]; // 默认全部关闭
         if (icon) [spec setProperty:icon forKey:@"iconImage"];
         [specs addObject:spec];
     }
@@ -187,13 +210,38 @@ static NSString *const kPrefsDomain = @"cn.llld.fyllldprefs";
 
 - (id)readPreferenceValue:(PSSpecifier *)specifier {
     NSString *bid = [specifier propertyForKey:@"key"];
-    if (!bid.length) return @YES;
+    if (!bid.length) return @NO;
     NSDictionary *states = [self loadStates];
     id v = states[bid];
-    if (!v) return @YES; // 默认开启
+    if (!v) return @NO; // 默认关闭
     if ([v isKindOfClass:[NSNumber class]]) return v;
     if ([v isKindOfClass:[NSString class]]) return @([v boolValue]);
-    return @YES;
+    return @NO;
+}
+
+#pragma mark - 一键全开 / 全关
+
+- (void)setAllApps:(BOOL)enabled {
+    NSMutableDictionary *states = [[self loadStates] mutableCopy] ?: [NSMutableDictionary dictionary];
+    for (NSString *bid in self.appBundleIds) {
+        if ([bid isKindOfClass:[NSString class]] && bid.length) states[bid] = @(enabled);
+    }
+    CFStringRef domain = (__bridge CFStringRef)kPrefsDomain;
+    CFPreferencesSetAppValue((__bridge CFStringRef)kAppStatesKey,
+                             (__bridge CFPropertyListRef)states, domain);
+    CFPreferencesAppSynchronize(domain);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                          CFSTR("cn.llld.fyllldprefs.changed"),
+                                          NULL, NULL, true);
+    [self reloadAppSpecifiers];
+}
+
+- (void)enableAllApps {
+    [self setAllApps:YES];
+}
+
+- (void)disableAllApps {
+    [self setAllApps:NO];
 }
 
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {

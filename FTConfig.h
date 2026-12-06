@@ -20,7 +20,13 @@
 // 每个 App 的生效开关（二级菜单）。未设置时按 defaultValue 处理。
 + (BOOL)appEnabledForBundle:(NSString *)bundleId defaultValue:(BOOL)def;
 + (void)setAppEnabled:(BOOL)enabled forBundle:(NSString *)bundleId;
++ (void)setAllAppsEnabled:(BOOL)enabled bundleIds:(NSArray<NSString *> *)bundleIds;
 
 + (BOOL)isBundleAllowed:(NSString *)bundleId;
+
+// 文本替换映射（原文 -> 译文），持久化；UILabel setText: 时自动套用。
++ (NSDictionary *)replaceMap;
++ (NSString *)replacementForText:(NSString *)text;
++ (void)setReplacement:(NSString *)translated forText:(NSString *)original;
 
 @end

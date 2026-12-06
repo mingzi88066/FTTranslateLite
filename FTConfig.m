@@ -139,29 +139,104 @@ static NSString *const kAppStatesKey = @"应用启用状态";
     CFPreferencesAppSynchronize(domain);
 }
 
++ (void)setAllAppsEnabled:(BOOL)enabled bundleIds:(NSArray<NSString *> *)bundleIds {
+    NSMutableDictionary *states = [[self appStates] mutableCopy] ?: [NSMutableDictionary dictionary];
+    for (NSString *bid in bundleIds) {
+        if ([bid isKindOfClass:[NSString class]] && bid.length) {
+            states[bid] = @(enabled);
+        }
+    }
+    CFStringRef domain = CFSTR("cn.llld.fyllldprefs");
+    CFPreferencesSetAppValue((__bridge CFStringRef)kAppStatesKey,
+                             (__bridge CFPropertyListRef)states, domain);
+    CFPreferencesAppSynchronize(domain);
+}
+
+#pragma mark - 文本替换映射
+
+static NSString *const kReplaceMapKey = @"文本替换映射";
+static NSDictionary *gReplaceMapCache = nil;
+static NSTimeInterval gReplaceMapCacheTime = 0;
+
+static void FTReplaceMapInvalidate(CFNotificationCenterRef center, void *observer,
+                                   CFStringRef name, const void *object,
+                                   CFDictionaryRef userInfo) {
+    gReplaceMapCache = nil;
+    gReplaceMapCacheTime = 0;
+}
+
++ (NSDictionary *)replaceMap {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL, FTReplaceMapInvalidate,
+                                        CFSTR("cn.llld.fyllldprefs.changed"), NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
+    });
+
+    CFStringRef domain = CFSTR("cn.llld.fyllldprefs");
+    CFPreferencesAppSynchronize(domain);
+    // 用文件 mtime 作为缓存有效性的轻量判断
+    NSString *path = nil;
+    for (NSString *p in @[@"/var/mobile/Library/Preferences/cn.llld.fyllldprefs.plist",
+                          @"/var/jb/var/mobile/Library/Preferences/cn.llld.fyllldprefs.plist"]) {
+        if ([[NSFileManager defaultManager] fileExistsAtPath:p]) { path = p; break; }
+    }
+    NSTimeInterval mtime = 0;
+    if (path) {
+        mtime = [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil][NSFileModificationDate] timeIntervalSince1970];
+    }
+    if (gReplaceMapCache && mtime == gReplaceMapCacheTime) return gReplaceMapCache;
+
+    CFPropertyListRef raw = CFPreferencesCopyAppValue((__bridge CFStringRef)kReplaceMapKey, domain);
+    NSDictionary *d = (__bridge_transfer NSDictionary *)raw;
+    NSDictionary *result = [d isKindOfClass:[NSDictionary class]] ? d : @{};
+    gReplaceMapCache = result;
+    gReplaceMapCacheTime = mtime;
+    return result;
+}
+
++ (NSString *)replacementForText:(NSString *)text {
+    if (!text.length) return nil;
+    NSString *key = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: text;
+    NSString *v = [self replaceMap][key];
+    return [v isKindOfClass:[NSString class]] ? v : nil;
+}
+
++ (void)setReplacement:(NSString *)translated forText:(NSString *)original {
+    if (!original.length || !translated.length) return;
+    NSString *key = [original stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!key.length) return;
+    NSMutableDictionary *m = [[self replaceMap] mutableCopy] ?: [NSMutableDictionary dictionary];
+    m[key] = translated;
+    gReplaceMapCache = [m copy];
+    CFStringRef domain = CFSTR("cn.llld.fyllldprefs");
+    CFPreferencesSetAppValue((__bridge CFStringRef)kReplaceMapKey,
+                             (__bridge CFPropertyListRef)m, domain);
+    CFPreferencesAppSynchronize(domain);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("cn.llld.fyllldprefs.changed"),
+                                         NULL, NULL, true);
+}
+
 + (BOOL)isBundleAllowed:(NSString *)bundleId {
     if (!bundleId.length) return NO;
 
     NSString *bid = bundleId.lowercaseString;
-    NSString *mode = [self appMode];
 
-    if ([mode isEqualToString:@"whitelist"]) {
-        // 白名单模式：应用列表里显式开启的 App 生效；同时兼容手填的白名单文本
-        BOOL explicitlySet = [self appEnabledForBundle:bundleId defaultValue:NO];
-        if (explicitlySet) return YES;
+    // 默认全关闭：只有应用列表里显式开启的 App 才生效。
+    BOOL explicitlyOn = [self appEnabledForBundle:bundleId defaultValue:NO];
+    if (!explicitlyOn) {
+        // 兼容旧的手填白名单文本
         for (NSString *t in [self bundleListForKey:@"白名单应用"]) {
             if ([bid isEqualToString:t] || [bid hasPrefix:[t stringByAppendingString:@"."]]) return YES;
         }
         return NO;
     }
 
-    // 非白名单模式：应用列表里被显式关闭的 App 不生效
-    if (![self appEnabledForBundle:bundleId defaultValue:YES]) return NO;
-
-    if ([mode isEqualToString:@"blacklist"]) {
-        for (NSString *t in [self bundleListForKey:@"文字复制过滤"]) {
-            if ([bid isEqualToString:t] || [bid hasPrefix:[t stringByAppendingString:@"."]]) return NO;
-        }
+    // 已开启：仍尊重"文字复制过滤"黑名单
+    for (NSString *t in [self bundleListForKey:@"文字复制过滤"]) {
+        if ([bid isEqualToString:t] || [bid hasPrefix:[t stringByAppendingString:@"."]]) return NO;
     }
     return YES;
 }

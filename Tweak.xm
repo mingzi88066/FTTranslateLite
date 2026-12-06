@@ -20,11 +20,41 @@ static void FTInstallMenuItems(void) {
     mc.menuItems = [items arrayByAddingObject:item];
 }
 
+static BOOL gReplaceAllowedCached = NO;
+static BOOL gReplaceAllowedReady = NO;
+static NSString *gReplaceAllowedBundle = nil;
+
+static BOOL FTReplaceAllowed(void) {
+    NSString *bid = [NSBundle mainBundle].bundleIdentifier ?: @"";
+    if (!gReplaceAllowedReady || ![bid isEqualToString:gReplaceAllowedBundle]) {
+        gReplaceAllowedBundle = [bid copy];
+        gReplaceAllowedCached = [FTConfig isBundleAllowed:bid];
+        gReplaceAllowedReady = YES;
+    }
+    return gReplaceAllowedCached;
+}
+
+static void FTReplaceAllowInvalidate(CFNotificationCenterRef center, void *observer,
+                                     CFStringRef name, const void *object,
+                                     CFDictionaryRef userInfo) {
+    gReplaceAllowedReady = NO;
+}
+
 %hook UILabel
 
 - (void)didMoveToSuperview {
     %orig;
     [FTEngine attachLongPressToView:self];
+}
+
+// 替换功能：label 被设置为原文时，自动显示已保存的译文。
+- (void)setText:(NSString *)text {
+    NSString *final = text;
+    if (final.length && FTReplaceAllowed() && ![FTEngine isInPanel:self]) {
+        NSString *repl = [FTConfig replacementForText:final];
+        if (repl.length) final = repl;
+    }
+    %orig(final);
 }
 
 %end
@@ -130,6 +160,11 @@ static void FTInstallMenuItems(void) {
         class_addMethod([UITextField class], @selector(ftTranslateSelection:),
                         (IMP)FTTranslateSelectionIMP, "v@:@");
         FTInstallMenuItems();
+
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+                                        NULL, FTReplaceAllowInvalidate,
+                                        CFSTR("cn.llld.fyllldprefs.changed"), NULL,
+                                        CFNotificationSuspensionBehaviorDeliverImmediately);
 
         [[NSNotificationCenter defaultCenter] addObserverForName:UIPasteboardChangedNotification
                                                           object:nil

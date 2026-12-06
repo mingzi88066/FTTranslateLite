@@ -151,11 +151,11 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
     CGFloat bw = (w - margin * 2 - gap * 2) / 3.0;
     CGFloat by = 300.0;
 
-    NSArray *titles = @[@"复制原文", @"复制译文", @"朗读",
+    NSArray *titles = @[@"复制原文", @"复制译文", @"替换",
                         @"浏览器", @"导航", @"Filza"];
     NSArray *sels = @[NSStringFromSelector(@selector(copyOriginal)),
                       NSStringFromSelector(@selector(copyTranslated)),
-                      NSStringFromSelector(@selector(speakText)),
+                      NSStringFromSelector(@selector(replaceText)),
                       NSStringFromSelector(@selector(openBrowser)),
                       NSStringFromSelector(@selector(openMaps)),
                       NSStringFromSelector(@selector(openFilza))];
@@ -327,20 +327,33 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
     [self toast:@"已复制译文"];
 }
 
-- (void)speakText {
-    NSString *t = self.translatedText.length ? self.translatedText : self.originalText;
-    if (!t.length) return;
-    if (!self.synth) self.synth = [[AVSpeechSynthesizer alloc] init];
-    if (self.synth.isSpeaking) {
-        [self.synth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
-        [self toast:@"已停止朗读"];
+- (void)replaceText {
+    NSString *t = self.translatedText;
+    if (!t.length) {
+        [self toast:@"暂无译文，无法替换"];
         return;
     }
-    AVSpeechUtterance *u = [AVSpeechUtterance speechUtteranceWithString:t];
-    u.voice = [AVSpeechSynthesisVoice voiceWithLanguage:[FTTranslator isChineseText:t] ? @"zh-CN" : @"en-US"];
-    u.rate = 0.5;
-    [self.synth speakUtterance:u];
-    [self toast:@"朗读中…"];
+    NSString *orig = self.originalText;
+    if (!orig.length) return;
+
+    // 持久化映射：原文 -> 译文。这样该 label 重新 setText 原文时会自动显示译文。
+    [FTConfig setReplacement:t forText:orig];
+
+    // 立即替换当前来源 label 的文本
+    BOOL replaced = NO;
+    UILabel *label = self.sourceLabel;
+    if (label && label.superview) {
+        label.text = t;
+        [label setNeedsLayout];
+        [label.superview layoutIfNeeded];
+        replaced = YES;
+    }
+
+    [self toast:replaced ? @"已替换为译文" : @"已保存替换映射"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [self dismiss];
+    });
 }
 
 - (NSString *)trimmedOriginal {

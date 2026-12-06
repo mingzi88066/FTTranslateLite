@@ -95,10 +95,11 @@ static NSTimeInterval gSuppressUntil = 0;
     [UIPasteboard generalPasteboard].string = text;
     AudioServicesPlaySystemSound(1104);
 
+    UILabel *sourceLabel = [view isKindOfClass:[UILabel class]] ? (UILabel *)view : nil;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [self setPasteboardSuppressed:NO];
-        [self showPanelForText:text];
+        [self showPanelForText:text sourceLabel:sourceLabel];
     });
 }
 
@@ -107,6 +108,10 @@ static NSTimeInterval gSuppressUntil = 0;
 }
 
 + (void)showPanelForText:(NSString *)text {
+    [self showPanelForText:text sourceLabel:nil];
+}
+
++ (void)showPanelForText:(NSString *)text sourceLabel:(UILabel *)label {
     NSString *t = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!t.length) return;
     if (![FTConfig copyEnabled]) return;
@@ -123,6 +128,7 @@ static NSTimeInterval gSuppressUntil = 0;
 
     gLastShownText = [t copy];
     FTPanelView *panel = [[FTPanelView alloc] initWithText:t];
+    panel.sourceLabel = label;
     gPanel = panel;
     [panel show];
 }
