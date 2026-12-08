@@ -172,8 +172,10 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
 @property (nonatomic, strong) NSArray *appGroupSpec;     // 「生效应用」分组头
 @property (nonatomic, strong) NSArray *allAppSpecifiers; // 全部 App 开关 specifier
 @property (nonatomic, strong) NSString *currentQuery;
+@property (nonatomic, strong) NSMutableArray *ftSpecifiers;  // 我们自己那份 specifier 列表
 - (void)applySearchFilter;
 - (void)ft_reloadTable;
+- (void)ft_syncSpecifiersToSuper;
 - (UITableView *)ft_tableView;
 - (void)rebuildSpecifiers;
 @end
@@ -197,13 +199,25 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
                                           NULL, NULL, true);
 }
 
+// 注意：不要直接读写 _specifiers。仓库自带的 Preferences 头把 PSListController
+// 声明成 UITableViewController 的子类，真机上它其实是 PSViewController 的子类，
+// 直接用 ivar 会用错偏移量（写的值 libprefs 根本看不到）。
+// 所以自己存一份（ftSpecifiers），再用 KVC 把结果交给 libprefs（运行期按真实
+// 偏移找 setSpecifiers: / _specifiers）。
 - (NSArray *)specifiers {
-    if (!_specifiers) {
+    if (!self.ftSpecifiers) {
         NSArray *base = [self loadSpecifiersFromPlistName:@"Root" target:self];
-        NSArray *appended = [self specifiersByAppendingAppSwitches:base];
-        _specifiers = (NSMutableArray *)appended;
+        self.ftSpecifiers = [[self specifiersByAppendingAppSwitches:base] mutableCopy];
+        [self ft_syncSpecifiersToSuper];
     }
-    return _specifiers;
+    return self.ftSpecifiers;
+}
+
+- (void)ft_syncSpecifiersToSuper {
+    @try {
+        [self setValue:[self.ftSpecifiers copy] forKey:@"specifiers"];
+    } @catch (NSException *e) {
+    }
 }
 
 // 在 plist specifier 末尾追加：生效应用分组 + 每个 App 一个开关
@@ -282,7 +296,8 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
         [specs addObject:g];
         [specs addObjectsFromArray:f];
     }
-    _specifiers = [specs mutableCopy];
+    self.ftSpecifiers = [specs mutableCopy];
+    [self ft_syncSpecifiersToSuper];
     [self ft_reloadTable];
 }
 
@@ -403,16 +418,22 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
 }
 
 - (void)rebuildSpecifiers {
-    _specifiers = nil;
-    [self reloadSpecifiers];
+    self.baseSpecifiers = nil;
+    self.appGroupSpec = nil;
+    self.allAppSpecifiers = nil;
+    self.ftSpecifiers = nil;
+    (void)[self specifiers];      // 重新枚举应用并生成 specifier
     if (self.currentQuery.length) {
         [self applySearchFilter];
+    } else {
+        [self ft_reloadTable];
     }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    // 回到本页时按当前搜索词刷新一次（开关状态也可能被外部改动）
+    // 首次进入时生成并同步一份 specifier（开关状态也可能被外部改动）
+    (void)[self specifiers];
     if (self.currentQuery.length) {
         [self applySearchFilter];
     } else {
