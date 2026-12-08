@@ -14,4 +14,7 @@
 + (void)installWindowLongPress;
 + (void)attachWindowLongPress:(UIWindow *)window;
 
+// 在窗口里找显示着这段文字的 UILabel（“替换”用）
++ (UILabel *)labelWithText:(NSString *)text inWindow:(UIWindow *)window;
+
 @end

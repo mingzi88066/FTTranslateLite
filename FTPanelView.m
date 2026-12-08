@@ -1,4 +1,5 @@
 #import "FTPanelView.h"
+#import "FTEngine.h"
 #import "FTTranslator.h"
 #import "FTConfig.h"
 #import <AVFoundation/AVFoundation.h>
@@ -365,6 +366,10 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
     // 立即替换当前来源 label 的文本
     BOOL replaced = NO;
     UILabel *label = self.sourceLabel;
+    if ((!label || !label.superview) && orig.length) {
+        // 长按命中的常是 cell/容器，或者从编辑菜单进来根本没有 label，这里按文字兜底找
+        label = [FTEngine labelWithText:orig inWindow:[self.class keyWindow]];
+    }
     if (label && label.superview) {
         label.text = t;
         [label setNeedsLayout];
@@ -372,7 +377,7 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
         replaced = YES;
     }
 
-    [self toast:replaced ? @"已替换为译文" : @"已保存替换映射"];
+    [self toast:replaced ? @"已替换为译文" : @"已保存映射（此界面文字不是 UILabel，无法就地替换）"];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [self dismiss];

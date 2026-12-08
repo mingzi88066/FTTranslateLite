@@ -81,6 +81,22 @@ static void FTHookedLabelSetText(id self, SEL _cmd, NSString *text) {
     if (FTOrigLabelSetText) FTOrigLabelSetText(self, _cmd, final);
 }
 
+// 富文本标签同样套用替换映射（属性保持不变，只换文字）
+static void (*FTOrigLabelSetAttributedText)(id, SEL, NSAttributedString *);
+static void FTHookedLabelSetAttributedText(id self, SEL _cmd, NSAttributedString *text) {
+    NSAttributedString *final = text;
+    NSString *plain = text.string;
+    if (plain.length && FTActive() && ![FTEngine isInPanel:(UIView *)self]) {
+        NSString *repl = [FTConfig replacementForText:plain];
+        if (repl.length && ![repl isEqualToString:plain]) {
+            NSMutableAttributedString *m = [text mutableCopy];
+            [m replaceCharactersInRange:NSMakeRange(0, m.length) withString:repl];
+            final = m;
+        }
+    }
+    if (FTOrigLabelSetAttributedText) FTOrigLabelSetAttributedText(self, _cmd, final);
+}
+
 #pragma mark - UIWindow / UIView
 
 // SwiftUI 的文本由 DisplayList.CGDrawingView 直接绘制，不是 UILabel，
@@ -236,6 +252,9 @@ __attribute__((constructor)) static void FTTweakInitialize(void) {
             MSHookMessageEx(uiLabel, @selector(setText:),
                             (IMP)FTHookedLabelSetText,
                             (IMP *)&FTOrigLabelSetText);
+            MSHookMessageEx(uiLabel, @selector(setAttributedText:),
+                            (IMP)FTHookedLabelSetAttributedText,
+                            (IMP *)&FTOrigLabelSetAttributedText);
         }
         if (uiWindow) {
             MSHookMessageEx(uiWindow, @selector(makeKeyAndVisible),

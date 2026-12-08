@@ -303,6 +303,26 @@ static NSTimeInterval gLastFireTime = 0;
     return nil;
 }
 
+// 在子树里找显示着这段文字的那个 UILabel。
+// hitTest 命中的通常是 cell / 容器（UILabel 默认 userInteractionEnabled = NO），
+// 所以“替换”要靠这里找回真正的 label。
++ (UILabel *)labelWithText:(NSString *)text inView:(UIView *)root depth:(NSInteger)depth {
+    if (!root || !text.length || depth > 12) return nil;
+    if ([root isKindOfClass:[UILabel class]] && [((UILabel *)root).text isEqualToString:text]) {
+        return (UILabel *)root;
+    }
+    for (UIView *sub in root.subviews) {
+        UILabel *found = [self labelWithText:text inView:sub depth:depth + 1];
+        if (found) return found;
+    }
+    return nil;
+}
+
++ (UILabel *)labelWithText:(NSString *)text inWindow:(UIWindow *)window {
+    if (!window || !text.length) return nil;
+    return [self labelWithText:text inView:window depth:0];
+}
+
 #pragma mark - UILabel 精准挂载（原有路径，保留）
 
 + (void)attachLongPressToView:(UIView *)view {
@@ -452,6 +472,13 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
     AudioServicesPlaySystemSound(1104);
 
     UILabel *sourceLabel = [hit isKindOfClass:[UILabel class]] ? (UILabel *)hit : nil;
+    if (!sourceLabel && hit) {
+        // hitTest 通常命中的是 cell/容器，往回找真正显示这段文字的 label
+        sourceLabel = [self labelWithText:text inView:hit depth:0];
+    }
+    if (!sourceLabel && window) {
+        sourceLabel = [self labelWithText:text inView:window depth:0];
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [self setPasteboardSuppressed:NO];
