@@ -43,8 +43,18 @@
 | `prefs/FTRootListController.m` | 设置主页：开关 + 搜索框 + 追加的 App 开关 |
 | `prefs/FTAppListController.m` | 旧的独立应用列表页（没有入口，保留未使用） |
 
-设置都写在 `cn.ft.navtranslate` 域：
-`/var/mobile/Library/Preferences/cn.ft.navtranslate.plist`（rootless 在 `/var/jb` 下）。
+设置都写在 `cn.ft.navtranslate` 域。**真机上的实际落点**（roothide）：
+`…/.jbroot-xxxx/var/mobile/Library/Preferences/cn.ft.navtranslate.plist`
+（真实系统的 `/var/mobile/Library/Preferences` 里没有它）。原版仓库靠包内
+`FTNavTranslate.dylib.roothidepatch → AutoPatches.dylib` 让系统自动改写路径；
+本包不带这个补丁，所以 `FTConfig` 在运行时用 `ApelinBootstrapPath` 解析
+jbroot 路径，并与真实系统路径一起取修改时间最新的那份（`FTPreferencesPath`）。
+
+诊断：每个进程启动时会打一行 `FTProbe <bundle id> path=… states=N id=1 key=1 allowed=0/1`
+（subsystem `com.ft.navtranslate.pro`）。用
+`icli log syslog --seconds 14 --subsystem com.ft.navtranslate.pro --message-contains '<bundle id>'`
+可以看某个 App 里到底读到了什么、是否生效。
+
 `应用启用状态` 是一个 `bundle id -> 是否生效` 的字典，缺省视为开启。
 
 ## 已修的两个问题（v2.8.0）

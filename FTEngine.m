@@ -19,6 +19,21 @@ static NSTimeInterval gLastFireTime = 0;
 - (id)accessibilityElementAtIndex:(NSInteger)index;
 @end
 
+@interface FTEngine ()
++ (void)collectAccessibilityTextAtPoint:(CGPoint)screenPoint
+                                    from:(id)element
+                                   depth:(NSInteger)depth
+                                   label:(NSString **)outLabel
+                                    area:(CGFloat *)outArea;
++ (void)walkAccessibilityAtPoint:(CGPoint)screenPoint
+                          inView:(UIView *)view
+                           depth:(NSInteger)depth
+                           label:(NSString **)outLabel
+                            area:(CGFloat *)outArea;
++ (NSString *)accessibilityTextAtPoint:(CGPoint)point inWindow:(UIWindow *)window;
++ (UILabel *)labelWithText:(NSString *)text inView:(UIView *)root depth:(NSInteger)depth;
+@end
+
 @implementation FTEngine
 
 #pragma mark - 基础判断
@@ -256,6 +271,10 @@ static NSTimeInterval gLastFireTime = 0;
 + (NSString *)textAtPoint:(CGPoint)point inWindow:(UIWindow *)window hitView:(UIView *)hit {
     if (!hit) return nil;
 
+    // 0) 无障碍树里最贴近该点的元素（SwiftUI / 自绘文本只有这条能取到）
+    NSString *accText = [self accessibilityTextAtPoint:point inWindow:window];
+    if (accText.length) return accText;
+
     // 1) 命中的视图本身
     NSString *t = [self directTextOfView:hit];
     if (t.length) return t;
@@ -301,6 +320,79 @@ static NSTimeInterval gLastFireTime = 0;
         if (t.length) return t;
     }
     return nil;
+}
+
+// SwiftUI / 自绘文本：按屏幕坐标在无障碍树里找元素（SwiftUI 会把文字作为
+// 无障碍元素挂在容器上，带 label 和屏幕坐标 frame），取面积最小的那个，
+// 也就是最贴近点击位置的那条文字。
++ (void)collectAccessibilityTextAtPoint:(CGPoint)screenPoint
+                                    from:(id)element
+                                   depth:(NSInteger)depth
+                                   label:(NSString **)outLabel
+                                    area:(CGFloat *)outArea {
+    if (!element || depth > 32) return;
+    @try {
+        if ([element respondsToSelector:@selector(isAccessibilityElement)] &&
+            [element isAccessibilityElement] &&
+            [element respondsToSelector:@selector(accessibilityFrame)]) {
+            CGRect frame = [element accessibilityFrame];
+            if (!CGRectIsEmpty(frame) && CGRectContainsPoint(frame, screenPoint)) {
+                NSString *t = nil;
+                if ([element respondsToSelector:@selector(accessibilityLabel)]) {
+                    t = [element accessibilityLabel];
+                }
+                if (!t.length && [element respondsToSelector:@selector(accessibilityValue)]) {
+                    t = [element accessibilityValue];
+                }
+                if (t.length && t.length <= 500) {
+                    CGFloat area = frame.size.width * frame.size.height;
+                    if (*outArea < 0 || area < *outArea) {
+                        *outArea = area;
+                        *outLabel = t;
+                    }
+                }
+            }
+        }
+        if ([element respondsToSelector:@selector(accessibilityElementCount)]) {
+            NSInteger n = [element accessibilityElementCount];
+            if (n > 0 && n < 400) {
+                for (NSInteger i = 0; i < n; i++) {
+                    id child = nil;
+                    @try { child = [element accessibilityElementAtIndex:i]; }
+                    @catch (NSException *e) { child = nil; }
+                    if (child) {
+                        [self collectAccessibilityTextAtPoint:screenPoint
+                                                         from:child
+                                                        depth:depth + 1
+                                                        label:outLabel
+                                                         area:outArea];
+                    }
+                }
+            }
+        }
+    } @catch (NSException *e) {
+    }
+}
+
++ (void)walkAccessibilityAtPoint:(CGPoint)screenPoint
+                          inView:(UIView *)view
+                           depth:(NSInteger)depth
+                           label:(NSString **)outLabel
+                            area:(CGFloat *)outArea {
+    if (!view || depth > 24) return;
+    [self collectAccessibilityTextAtPoint:screenPoint from:view depth:0 label:outLabel area:outArea];
+    for (UIView *sub in view.subviews) {
+        [self walkAccessibilityAtPoint:screenPoint inView:sub depth:depth + 1 label:outLabel area:outArea];
+    }
+}
+
++ (NSString *)accessibilityTextAtPoint:(CGPoint)point inWindow:(UIWindow *)window {
+    if (!window) return nil;
+    CGPoint screenPoint = [window convertPoint:point toView:nil];
+    NSString *label = nil;
+    CGFloat area = -1;
+    [self walkAccessibilityAtPoint:screenPoint inView:window depth:0 label:&label area:&area];
+    return label;
 }
 
 // 在子树里找显示着这段文字的那个 UILabel。
@@ -459,6 +551,9 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
     if (!text.length) {
         // hitTest 拿不到（视图不参与交互）时，直接在窗口树里按坐标找文字
         text = [self textInSubtreeOf:window atPoint:p depth:0];
+    }
+    if (!text.length) {
+        text = [self accessibilityTextAtPoint:p inWindow:window];
     }
 
     text = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
