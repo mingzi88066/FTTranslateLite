@@ -88,6 +88,39 @@ static NSTimeInterval gPrefsCacheMtime = -1;
     return FTPreferencesPath();
 }
 
+// 写一个键到设置域。
+// 不能只靠 cfprefsd：普通 App 里它对"别人的域"的写入会被放进该 App 自己的容器
+// （…/Data/Application/<uuid>/Library/Preferences/），共享文件不会更新；
+// 也不能只靠写文件：App 沙盒不允许改共享文件（写会失败）。
+// 所以两条都走：cfprefsd 那份负责持久化（读的时候合并回来），
+// 文件那份在设置进程 / 有权限的进程里一次写到共享位置。
++ (void)storePrefsValue:(id)value forKey:(NSString *)key {
+    if (!key.length) return;
+
+    CFStringRef domain = (__bridge CFStringRef)kDomain;
+    CFPreferencesSetAppValue((__bridge CFStringRef)key,
+                             (__bridge CFPropertyListRef)value, domain);
+    CFPreferencesAppSynchronize(domain);
+
+    NSString *path = FTPreferencesPath();
+    if (path) {
+        NSDictionary *disk = [NSDictionary dictionaryWithContentsOfFile:path];
+        NSMutableDictionary *all = [disk isKindOfClass:[NSDictionary class]]
+                                       ? [disk mutableCopy] : [NSMutableDictionary dictionary];
+        if (value) {
+            all[key] = value;
+        } else {
+            [all removeObjectForKey:key];
+        }
+        [all writeToFile:path atomically:YES];
+    }
+
+    [self invalidateCache];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("cn.ft.navtranslate.changed"),
+                                         NULL, NULL, true);
+}
+
 + (id)objectForKey:(NSString *)key {
     if (!key.length) return nil;
     return [self prefs][key];
@@ -172,16 +205,7 @@ static NSTimeInterval gPrefsCacheMtime = -1;
 }
 
 + (void)writeAppStates:(NSDictionary *)states {
-    CFStringRef domain = (__bridge CFStringRef)kDomain;
-    if (states) {
-        CFPreferencesSetAppValue((__bridge CFStringRef)kAppStatesKey,
-                                 (__bridge CFPropertyListRef)states, domain);
-    }
-    CFPreferencesAppSynchronize(domain);
-    [self invalidateCache];
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                         CFSTR("cn.ft.navtranslate.changed"),
-                                         NULL, NULL, true);
+    [self storePrefsValue:states forKey:kAppStatesKey];
 }
 
 + (BOOL)appEnabledForBundle:(NSString *)bundleId defaultValue:(BOOL)def {
@@ -258,14 +282,25 @@ static NSTimeInterval gPrefsCacheMtime = -1;
 #pragma mark - 文本替换映射
 
 + (NSDictionary *)replaceMap {
-    id raw = [self prefs][kReplaceMapKey];
-    if ([raw isKindOfClass:[NSDictionary class]]) return raw;
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
 
+    // 共享文件里的映射（设置进程 / 有权限的 App 写进去的）
+    id shared = [self prefs][kReplaceMapKey];
+    if ([shared isKindOfClass:[NSDictionary class]]) {
+        [out addEntriesFromDictionary:shared];
+    }
+
+    // 普通 App 里 cfprefsd 对"别人的域"是**本 App 容器里的副本**：沙盒不允许
+    // 改共享文件，App 里按"替换"只有这份会真正落盘。两边合并，本 App 的副本优先。
     CFStringRef domain = (__bridge CFStringRef)kDomain;
     CFPreferencesAppSynchronize(domain);
     CFPropertyListRef r = CFPreferencesCopyAppValue((__bridge CFStringRef)kReplaceMapKey, domain);
-    NSDictionary *d = (__bridge_transfer NSDictionary *)r;
-    return [d isKindOfClass:[NSDictionary class]] ? d : @{};
+    NSDictionary *local = (__bridge_transfer NSDictionary *)r;
+    if ([local isKindOfClass:[NSDictionary class]]) {
+        [out addEntriesFromDictionary:local];
+    }
+
+    return out;
 }
 
 + (NSString *)replacementForText:(NSString *)text {
@@ -281,14 +316,7 @@ static NSTimeInterval gPrefsCacheMtime = -1;
     if (!key.length) return;
     NSMutableDictionary *m = [[self replaceMap] mutableCopy] ?: [NSMutableDictionary dictionary];
     m[key] = translated;
-    CFStringRef domain = (__bridge CFStringRef)kDomain;
-    CFPreferencesSetAppValue((__bridge CFStringRef)kReplaceMapKey,
-                             (__bridge CFPropertyListRef)m, domain);
-    CFPreferencesAppSynchronize(domain);
-    [self invalidateCache];
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                         CFSTR("cn.ft.navtranslate.changed"),
-                                         NULL, NULL, true);
+    [self storePrefsValue:m forKey:kReplaceMapKey];
 }
 
 @end
