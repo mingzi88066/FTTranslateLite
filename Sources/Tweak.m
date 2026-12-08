@@ -196,12 +196,31 @@ static void FTSettingsChanged(CFNotificationCenterRef center, void *observer,
     });
 }
 
+#pragma mark - 诊断
+
+// 一行诊断日志：本进程解析到的设置文件、能否读到 App 开关与百度 id/key。
+static void FTLogDiagnostics(void) {
+    NSString *bid = [NSBundle mainBundle].bundleIdentifier ?: @"";
+    NSString *path = [FTConfig prefsFilePath];
+    NSDictionary *fileDict = path ? [NSDictionary dictionaryWithContentsOfFile:path] : nil;
+    NSUInteger dictCount = [fileDict isKindOfClass:[NSDictionary class]] ? fileDict.count : 0;
+    os_log(FTLog(), "FTProbe %{public}s path=%{public}s dict=%lu states=%lu id=%d key=%d allowed=%d",
+           bid.UTF8String,
+           path.UTF8String ?: "-",
+           (unsigned long)dictCount,
+           (unsigned long)[FTConfig appStates].count,
+           [FTConfig baiduAppId].length > 0,
+           [FTConfig baiduKey].length > 0,
+           FTActive());
+}
+
 #pragma mark - 安装
 
 __attribute__((constructor)) static void FTTweakInitialize(void) {
     @autoreleasepool {
         // 确认加载用的一行：apelin_package_confirm_loaded 认这行和这个 build id
         os_log(FTLog(), "ApelinLoaded %{public}s in %{public}s", APELIN_BUILD_ID, getprogname());
+        FTLogDiagnostics();
 
         Class uiLabel = objc_getClass("UILabel");
         Class uiWindow = objc_getClass("UIWindow");

@@ -1,21 +1,24 @@
 #import "FTConfig.h"
+#import "ApelinBootstrap.h"
 #import <CoreFoundation/CoreFoundation.h>
 
 static NSString *const kDomain = @"cn.ft.navtranslate";
 static NSString *const kAppStatesKey = @"应用启用状态";
 static NSString *const kReplaceMapKey = @"文本替换映射";
 
-// roothide：设置写在真机的 /var/mobile/Library/Preferences；
-// rootless：写在 /var/jb 下。两个位置都认。
-static NSString *const kPrefsPath = @"/var/mobile/Library/Preferences/cn.ft.navtranslate.plist";
-static NSString *const kPrefsPathJB = @"/var/jb/var/mobile/Library/Preferences/cn.ft.navtranslate.plist";
+// roothide：cfprefsd 把这个域存进 jbroot 里
+// （…/.jbroot-xxxx/var/mobile/Library/Preferences/cn.ft.navtranslate.plist），
+// 原版靠 AutoPatches 改写路径，这里自己按 jbroot 解析；
+// rootless：真机 /var/mobile/Library/Preferences 或 /var/jb 下。
+// 两个位置都试，取修改时间最新的那个，避免读到旧副本。
+static NSString *const kPrefsSystemPath = @"/var/mobile/Library/Preferences/cn.ft.navtranslate.plist";
 
-static NSString *FTPreferencesPath(void) {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    for (NSString *p in @[kPrefsPath, kPrefsPathJB]) {
-        if ([fm fileExistsAtPath:p]) return p;
-    }
-    return nil;
+static NSArray<NSString *> *FTPreferencesCandidates(void) {
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    NSString *boot = ApelinBootstrapPath(kPrefsSystemPath);
+    if (boot.length && ![boot isEqualToString:kPrefsSystemPath]) [out addObject:boot];
+    [out addObject:kPrefsSystemPath];
+    return out;
 }
 
 static NSTimeInterval FTMtime(NSString *path) {
@@ -25,7 +28,19 @@ static NSTimeInterval FTMtime(NSString *path) {
     return d ? [d timeIntervalSince1970] : 0;
 }
 
-// 声明为 static 变量地址是关联对象/通知的唯一标识
+static NSString *FTPreferencesPath(void) {
+    NSString *best = nil;
+    NSTimeInterval bestTime = -1;
+    for (NSString *p in FTPreferencesCandidates()) {
+        NSTimeInterval t = FTMtime(p);
+        if (t > 0 && t > bestTime) {
+            best = p;
+            bestTime = t;
+        }
+    }
+    return best;
+}
+
 static NSDictionary *gPrefsCache = nil;
 static NSTimeInterval gPrefsCacheMtime = -1;
 
@@ -67,6 +82,10 @@ static NSTimeInterval gPrefsCacheMtime = -1;
 + (void)invalidateCache {
     gPrefsCache = nil;
     gPrefsCacheMtime = -1;
+}
+
++ (NSString *)prefsFilePath {
+    return FTPreferencesPath();
 }
 
 + (id)objectForKey:(NSString *)key {

@@ -21,6 +21,7 @@
 + (BOOL)appEnabledForBundle:(NSString *)bundleId defaultValue:(BOOL)def;
 + (void)setAppEnabled:(BOOL)enabled forBundle:(NSString *)bundleId;
 + (void)setAllAppsEnabled:(BOOL)enabled bundleIds:(NSArray<NSString *> *)bundleIds;
++ (NSDictionary *)appStates;   // bundle id -> 是否生效
 
 + (BOOL)isBundleAllowed:(NSString *)bundleId;
 
@@ -28,6 +29,9 @@
 // 由 cn.ft.navtranslate.changed 通知与文件修改时间失效。
 + (BOOL)processAllowed;
 + (void)invalidateCache;
+
+// 当前解析到的设置文件路径（诊断用，可能为 nil）
++ (NSString *)prefsFilePath;
 
 // 兼容旧调用（曾在桌面/系统进程里误触发），保留空实现。
 + (void)migrateClearAllOffIfNeeded;
