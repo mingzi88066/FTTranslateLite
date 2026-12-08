@@ -24,8 +24,12 @@
 
 + (BOOL)isBundleAllowed:(NSString *)bundleId;
 
-// 一次性迁移：若检测到"应用启用状态"里全部是关闭（用户点过一键全关），
-// 清空一次，避免升级后整套插件静默失效。只执行一次。
+// 本进程是否生效：isBundleAllowed(mainBundle) 的带缓存版本，
+// 由 cn.ft.navtranslate.changed 通知与文件修改时间失效。
++ (BOOL)processAllowed;
++ (void)invalidateCache;
+
+// 兼容旧调用（曾在桌面/系统进程里误触发），保留空实现。
 + (void)migrateClearAllOffIfNeeded;
 
 // 文本替换映射（原文 -> 译文），持久化；UILabel setText: 时自动套用。

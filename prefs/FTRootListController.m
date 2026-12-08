@@ -1,6 +1,5 @@
 #import "FTRootListController.h"
 #import <Preferences/PSListController.h>
-#import <Preferences/PSSpecifier.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <stdlib.h>
@@ -173,6 +172,10 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
 @property (nonatomic, strong) NSArray *appGroupSpec;     // 「生效应用」分组头
 @property (nonatomic, strong) NSArray *allAppSpecifiers; // 全部 App 开关 specifier
 @property (nonatomic, strong) NSString *currentQuery;
+- (void)applySearchFilter;
+- (void)ft_reloadTable;
+- (UITableView *)ft_tableView;
+- (void)rebuildSpecifiers;
 @end
 
 @implementation FTRootListController
@@ -279,8 +282,43 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
         [specs addObject:g];
         [specs addObjectsFromArray:f];
     }
-    _specifiers = (NSMutableArray *)specs;
-    [self reloadSpecifiers];
+    _specifiers = [specs mutableCopy];
+    [self ft_reloadTable];
+}
+
+// 只刷新表格数据，不走 libprefs 的 reloadSpecifiers：
+// 后者会按 Root.plist 重新生成一遍 specifier，把这里过滤好的数组整个换掉，
+// 于是搜索框无论输入什么都看不到变化（v2.7.0 的搜索就是这样失效的）。
+// 取 libprefs 的表格视图（真机类不一定实现 -tableView，逐个办法试）
+- (UITableView *)ft_tableView {
+    for (NSString *name in @[@"tableView", @"table"]) {
+        SEL sel = NSSelectorFromString(name);
+        if (![self respondsToSelector:sel]) continue;
+        id t = ((id (*)(id, SEL))objc_msgSend)(self, sel);
+        if ([t isKindOfClass:[UITableView class]]) return t;
+    }
+    for (NSString *key in @[@"tableView", @"table", @"_tableView", @"_table"]) {
+        @try {
+            id t = [self valueForKey:key];
+            if ([t isKindOfClass:[UITableView class]]) return t;
+        } @catch (NSException *e) { }
+    }
+    return nil;
+}
+
+- (void)ft_reloadTable {
+    UITableView *tv = [self ft_tableView];
+    if (!tv) {
+        // 实在找不到表格：退回父类实现（至少不会崩）
+        [self reloadSpecifiers];
+        return;
+    }
+    // libprefs 重新加载时会把表格头换掉，这里顺手把搜索框放回去
+    if (self.searchBar && tv.tableHeaderView != self.searchBar) {
+        self.searchBar.frame = CGRectMake(0, 0, tv.bounds.size.width, 44.0);
+        tv.tableHeaderView = self.searchBar;
+    }
+    [tv reloadData];
 }
 
 - (void)viewDidLoad {
@@ -296,22 +334,14 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
     UISearchBar *sb = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, 0, 44.0)];
     sb.placeholder = @"搜索应用名称或 Bundle ID";
     sb.delegate = self;
-    sb.showsCancelButton = NO;
+    sb.showsCancelButton = YES;
+    sb.returnKeyType = UIReturnKeySearch;
     sb.autocorrectionType = UITextAutocorrectionTypeNo;
+    sb.autocapitalizationType = UITextAutocapitalizationTypeNone;
     self.searchBar = sb;
 
     // 首选：挂在 libprefs 管理的表格头部；取不到则退回导航标题位
-    UITableView *tv = nil;
-    @try {
-        if ([self respondsToSelector:@selector(tableView)]) {
-            id t = [self performSelector:@selector(tableView)];
-            if ([t isKindOfClass:[UITableView class]]) tv = t;
-        }
-        if (![tv isKindOfClass:[UITableView class]]) {
-            id t = [self valueForKey:@"_tableView"];
-            if ([t isKindOfClass:[UITableView class]]) tv = t;
-        }
-    } @catch (NSException *e) { tv = nil; }
+    UITableView *tv = [self ft_tableView];
 
     if (tv) {
         sb.frame = CGRectMake(0, 0, tv.bounds.size.width ?: self.view.bounds.size.width, 44.0);
@@ -325,6 +355,10 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
 #pragma mark - UISearchBarDelegate
 
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    // 搜索框可能在 specifier 还没生成时就能输入，这里保证有一份全量数据
+    if (!self.allAppSpecifiers) {
+        (void)[self specifiers];
+    }
     self.currentQuery = searchText ?: @"";
     [self applySearchFilter];
 }
@@ -371,6 +405,19 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
 - (void)rebuildSpecifiers {
     _specifiers = nil;
     [self reloadSpecifiers];
+    if (self.currentQuery.length) {
+        [self applySearchFilter];
+    }
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // 回到本页时按当前搜索词刷新一次（开关状态也可能被外部改动）
+    if (self.currentQuery.length) {
+        [self applySearchFilter];
+    } else {
+        [self ft_reloadTable];
+    }
 }
 
 - (void)setAllEnabled:(BOOL)enabled {

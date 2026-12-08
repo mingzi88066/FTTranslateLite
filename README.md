@@ -117,7 +117,7 @@ https://fanyi-api.baidu.com/api/trans/vip/translate
 
 | 文件 | 作用 |
 |---|---|
-| `Tweak.xm` | 注入入口：UILabel 长按、UITextView/UITextField 编辑菜单「翻译」、剪贴板监听 |
+| `Sources/Tweak.m` | 注入入口（原 `Tweak.xm`，已改为普通 Objective-C + MSHookMessageEx）：UILabel 长按、UITextView/UITextField 编辑菜单「翻译」、剪贴板监听 |
 | `FTEngine.m` | 长按手势挂载、复制、去重、弹窗调度 |
 | `FTPanelView.m` | 翻译悬浮窗（拖动 / 捏合缩放 / 六个按钮） |
 | `FTTranslator.m` | 百度接口（MD5 签名）+ 免密钥备用接口 |
@@ -144,6 +144,12 @@ https://fanyi-api.baidu.com/api/trans/vip/translate
 ---
 
 ## 三、编译
+
+### 在越狱设备上用 Apelin 构建（当前工作区的方式）
+
+工作区已经改成用设备自带工具链编译：`apelin/build.sh` 负责编 tweak、编设置面板、
+签名、打包，Apelin 的 `apelin_project_build` 直接调用它，产物是一个 `.deb`。
+细节见 `AGENTS.md`。
 
 ### GitHub Actions（推荐）
 

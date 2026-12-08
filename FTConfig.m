@@ -1,47 +1,77 @@
 #import "FTConfig.h"
+#import <CoreFoundation/CoreFoundation.h>
 
+static NSString *const kDomain = @"cn.ft.navtranslate";
+static NSString *const kAppStatesKey = @"应用启用状态";
+static NSString *const kReplaceMapKey = @"文本替换映射";
+
+// roothide：设置写在真机的 /var/mobile/Library/Preferences；
+// rootless：写在 /var/jb 下。两个位置都认。
 static NSString *const kPrefsPath = @"/var/mobile/Library/Preferences/cn.ft.navtranslate.plist";
 static NSString *const kPrefsPathJB = @"/var/jb/var/mobile/Library/Preferences/cn.ft.navtranslate.plist";
 
+static NSString *FTPreferencesPath(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *p in @[kPrefsPath, kPrefsPathJB]) {
+        if ([fm fileExistsAtPath:p]) return p;
+    }
+    return nil;
+}
+
+static NSTimeInterval FTMtime(NSString *path) {
+    if (!path) return -1;
+    NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+    NSDate *d = attrs[NSFileModificationDate];
+    return d ? [d timeIntervalSince1970] : 0;
+}
+
+// 声明为 static 变量地址是关联对象/通知的唯一标识
+static NSDictionary *gPrefsCache = nil;
+static NSTimeInterval gPrefsCacheMtime = -1;
+
 @implementation FTConfig
 
+#pragma mark - 设置读取（直接读文件，任何进程都拿得到）
+
+// 设置面板把值写进 cn.ft.navtranslate 域，落到上面的 plist 文件。
+// 直接读文件可以用文件修改时间判断是否需要重读，并且在沙盒里的 App 进程
+// 也拿得到（CFPreferences 读别人的域在各进程表现并不一致，这是「明明关掉的
+// App 还弹翻译框」的根源）。文件读不到时才退回 CFPreferences。
 + (NSDictionary *)prefs {
-    static NSDictionary *cache = nil;
-    static NSTimeInterval cacheTime = 0;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        cacheTime = 0;
-    });
+    NSString *path = FTPreferencesPath();
+    NSTimeInterval mtime = FTMtime(path);
 
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *path = nil;
-    if ([fm fileExistsAtPath:kPrefsPath]) {
-        path = kPrefsPath;
-    } else if ([fm fileExistsAtPath:kPrefsPathJB]) {
-        path = kPrefsPathJB;
-    }
-    if (!path) {
-        return @{};
+    if (path && gPrefsCache && mtime == gPrefsCacheMtime) {
+        return gPrefsCache;
     }
 
-    NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
-    NSTimeInterval mtime = [[attrs fileModificationDate] timeIntervalSince1970];
-    if (cache && mtime == cacheTime) {
-        return cache;
+    NSDictionary *d = nil;
+    if (path) {
+        d = [NSDictionary dictionaryWithContentsOfFile:path];
     }
-    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:path];
     if (![d isKindOfClass:[NSDictionary class]]) {
-        d = @{};
+        CFStringRef domain = (__bridge CFStringRef)kDomain;
+        CFPreferencesAppSynchronize(domain);
+        CFPropertyListRef raw = CFPreferencesCopyMultiple(NULL, domain,
+                                                          kCFPreferencesCurrentUser,
+                                                          kCFPreferencesAnyHost);
+        d = (__bridge_transfer NSDictionary *)raw;
     }
-    cache = d;
-    cacheTime = mtime;
+    if (![d isKindOfClass:[NSDictionary class]]) d = @{};
+
+    gPrefsCache = d;
+    gPrefsCacheMtime = mtime;
     return d;
+}
+
++ (void)invalidateCache {
+    gPrefsCache = nil;
+    gPrefsCacheMtime = -1;
 }
 
 + (id)objectForKey:(NSString *)key {
     if (!key.length) return nil;
-    id v = [self prefs][key];
-    return v;
+    return [self prefs][key];
 }
 
 + (BOOL)boolForKey:(NSString *)key defaultValue:(BOOL)def {
@@ -109,15 +139,30 @@ static NSString *const kPrefsPathJB = @"/var/jb/var/mobile/Library/Preferences/c
     return out;
 }
 
-static NSString *const kAppStatesKey = @"应用启用状态";
+#pragma mark - 每个 App 的生效开关
 
 + (NSDictionary *)appStates {
-    CFStringRef domain = CFSTR("cn.ft.navtranslate");
-    // 强制同步磁盘，避免设置面板写入后 tweak 进程读到旧缓存
+    id raw = [self prefs][kAppStatesKey];
+    if ([raw isKindOfClass:[NSDictionary class]]) return raw;
+
+    CFStringRef domain = (__bridge CFStringRef)kDomain;
     CFPreferencesAppSynchronize(domain);
-    CFPropertyListRef raw = CFPreferencesCopyAppValue((__bridge CFStringRef)kAppStatesKey, domain);
-    NSDictionary *d = (__bridge_transfer NSDictionary *)raw;
+    CFPropertyListRef r = CFPreferencesCopyAppValue((__bridge CFStringRef)kAppStatesKey, domain);
+    NSDictionary *d = (__bridge_transfer NSDictionary *)r;
     return [d isKindOfClass:[NSDictionary class]] ? d : @{};
+}
+
++ (void)writeAppStates:(NSDictionary *)states {
+    CFStringRef domain = (__bridge CFStringRef)kDomain;
+    if (states) {
+        CFPreferencesSetAppValue((__bridge CFStringRef)kAppStatesKey,
+                                 (__bridge CFPropertyListRef)states, domain);
+    }
+    CFPreferencesAppSynchronize(domain);
+    [self invalidateCache];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("cn.ft.navtranslate.changed"),
+                                         NULL, NULL, true);
 }
 
 + (BOOL)appEnabledForBundle:(NSString *)bundleId defaultValue:(BOOL)def {
@@ -133,10 +178,7 @@ static NSString *const kAppStatesKey = @"应用启用状态";
     if (!bundleId.length) return;
     NSMutableDictionary *states = [[self appStates] mutableCopy] ?: [NSMutableDictionary dictionary];
     states[bundleId] = @(enabled);
-    CFStringRef domain = CFSTR("cn.ft.navtranslate");
-    CFPreferencesSetAppValue((__bridge CFStringRef)kAppStatesKey,
-                             (__bridge CFPropertyListRef)states, domain);
-    CFPreferencesAppSynchronize(domain);
+    [self writeAppStates:states];
 }
 
 + (void)setAllAppsEnabled:(BOOL)enabled bundleIds:(NSArray<NSString *> *)bundleIds {
@@ -146,54 +188,65 @@ static NSString *const kAppStatesKey = @"应用启用状态";
             states[bid] = @(enabled);
         }
     }
-    CFStringRef domain = CFSTR("cn.ft.navtranslate");
-    CFPreferencesSetAppValue((__bridge CFStringRef)kAppStatesKey,
-                             (__bridge CFPropertyListRef)states, domain);
-    CFPreferencesAppSynchronize(domain);
+    [self writeAppStates:states];
+}
+
++ (BOOL)isBundleAllowed:(NSString *)bundleId {
+    if (!bundleId.length) return NO;
+
+    NSString *bid = bundleId.lowercaseString;
+
+    // 默认全开：装上即用。只有应用列表里被显式关闭的 App 才不生效。
+    BOOL explicitlyOff = ![self appEnabledForBundle:bundleId defaultValue:YES];
+    if (explicitlyOff) return NO;
+
+    // 尊重"文字复制过滤"黑名单
+    for (NSString *t in [self bundleListForKey:@"文字复制过滤"]) {
+        if ([bid isEqualToString:t] || [bid hasPrefix:[t stringByAppendingString:@"."]]) return NO;
+    }
+    return YES;
+}
+
+// 带缓存的本进程生效判断：长按/复制路径会被频繁调用，不能每次都读盘。
+// 缓存 0.4 秒，并在设置变化（Darwin 通知 / 文件修改时间变化）时立刻失效。
++ (BOOL)processAllowed {
+    static BOOL cached = NO;
+    static CFAbsoluteTime cachedAt = 0;
+    static NSString *cachedBundle = nil;
+
+    NSString *bid = [NSBundle mainBundle].bundleIdentifier ?: @"";
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+
+    if (cachedBundle && [cachedBundle isEqualToString:bid] && (now - cachedAt) < 0.4) {
+        return cached;
+    }
+
+    BOOL allowed = [self isBundleAllowed:bid];
+    // 桌面（SpringBoard）不是 App，不该在桌面上弹翻译框
+    if (allowed && [bid.lowercaseString isEqualToString:@"com.apple.springboard"]) allowed = NO;
+
+    cachedBundle = [bid copy];
+    cachedAt = now;
+    cached = allowed;
+    return allowed;
+}
+
+// 旧版曾在"全部关闭"后把整张表清空，导致用户的关闭操作被悄悄撤销。
+// 现在默认就是全开，不再需要这个迁移，保留空实现避免旧调用点。
++ (void)migrateClearAllOffIfNeeded {
 }
 
 #pragma mark - 文本替换映射
 
-static NSString *const kReplaceMapKey = @"文本替换映射";
-static NSDictionary *gReplaceMapCache = nil;
-static NSTimeInterval gReplaceMapCacheTime = 0;
-
-static void FTReplaceMapInvalidate(CFNotificationCenterRef center, void *observer,
-                                   CFStringRef name, const void *object,
-                                   CFDictionaryRef userInfo) {
-    gReplaceMapCache = nil;
-    gReplaceMapCacheTime = 0;
-}
-
 + (NSDictionary *)replaceMap {
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
-                                        NULL, FTReplaceMapInvalidate,
-                                        CFSTR("cn.ft.navtranslate.changed"), NULL,
-                                        CFNotificationSuspensionBehaviorDeliverImmediately);
-    });
+    id raw = [self prefs][kReplaceMapKey];
+    if ([raw isKindOfClass:[NSDictionary class]]) return raw;
 
-    CFStringRef domain = CFSTR("cn.ft.navtranslate");
+    CFStringRef domain = (__bridge CFStringRef)kDomain;
     CFPreferencesAppSynchronize(domain);
-    // 用文件 mtime 作为缓存有效性的轻量判断
-    NSString *path = nil;
-    for (NSString *p in @[@"/var/mobile/Library/Preferences/cn.ft.navtranslate.plist",
-                          @"/var/jb/var/mobile/Library/Preferences/cn.ft.navtranslate.plist"]) {
-        if ([[NSFileManager defaultManager] fileExistsAtPath:p]) { path = p; break; }
-    }
-    NSTimeInterval mtime = 0;
-    if (path) {
-        mtime = [[[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil][NSFileModificationDate] timeIntervalSince1970];
-    }
-    if (gReplaceMapCache && mtime == gReplaceMapCacheTime) return gReplaceMapCache;
-
-    CFPropertyListRef raw = CFPreferencesCopyAppValue((__bridge CFStringRef)kReplaceMapKey, domain);
-    NSDictionary *d = (__bridge_transfer NSDictionary *)raw;
-    NSDictionary *result = [d isKindOfClass:[NSDictionary class]] ? d : @{};
-    gReplaceMapCache = result;
-    gReplaceMapCacheTime = mtime;
-    return result;
+    CFPropertyListRef r = CFPreferencesCopyAppValue((__bridge CFStringRef)kReplaceMapKey, domain);
+    NSDictionary *d = (__bridge_transfer NSDictionary *)r;
+    return [d isKindOfClass:[NSDictionary class]] ? d : @{};
 }
 
 + (NSString *)replacementForText:(NSString *)text {
@@ -209,69 +262,14 @@ static void FTReplaceMapInvalidate(CFNotificationCenterRef center, void *observe
     if (!key.length) return;
     NSMutableDictionary *m = [[self replaceMap] mutableCopy] ?: [NSMutableDictionary dictionary];
     m[key] = translated;
-    gReplaceMapCache = [m copy];
-    CFStringRef domain = CFSTR("cn.ft.navtranslate");
+    CFStringRef domain = (__bridge CFStringRef)kDomain;
     CFPreferencesSetAppValue((__bridge CFStringRef)kReplaceMapKey,
                              (__bridge CFPropertyListRef)m, domain);
     CFPreferencesAppSynchronize(domain);
+    [self invalidateCache];
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                          CFSTR("cn.ft.navtranslate.changed"),
                                          NULL, NULL, true);
-}
-
-// 一次性迁移：用户若点过"一键全部关闭"，plist 里会留下一整片 false，
-// 之后即使代码默认全开，isBundleAllowed 仍会全部判为不生效（静默失效）。
-// 这里检测"条目很多且全是关闭"，清空一次并打标记，只做一回。
-+ (void)migrateClearAllOffIfNeeded {
-    CFStringRef domain = CFSTR("cn.ft.navtranslate");
-    CFPreferencesAppSynchronize(domain);
-
-    CFPropertyListRef doneRaw = CFPreferencesCopyAppValue(CFSTR("v2_cleared_all_off"), domain);
-    BOOL done = [(__bridge_transfer NSNumber *)doneRaw boolValue];
-    if (done) return;
-
-    NSDictionary *states = [self appStates];
-    BOOL cleared = NO;
-    if (states.count >= 5) {          // 至少 5 条才算"一键全关"批量写入
-        BOOL allOff = YES;
-        for (id v in states.allValues) {
-            if ([v respondsToSelector:@selector(boolValue)] && [v boolValue]) {
-                allOff = NO;
-                break;
-            }
-        }
-        if (allOff) {
-            CFPreferencesSetAppValue((__bridge CFStringRef)kAppStatesKey, NULL, domain);
-            cleared = YES;
-        }
-    }
-
-    CFPreferencesSetAppValue(CFSTR("v2_cleared_all_off"),
-                             (__bridge CFPropertyListRef)@YES, domain);
-    CFPreferencesAppSynchronize(domain);
-
-    if (cleared) {
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                             CFSTR("cn.ft.navtranslate.changed"),
-                                             NULL, NULL, YES);
-    }
-}
-
-+ (BOOL)isBundleAllowed:(NSString *)bundleId {
-    if (!bundleId.length) return NO;
-
-    NSString *bid = bundleId.lowercaseString;
-
-    // 默认全开：装上即用。只有应用列表里被显式关闭的 App 才不生效。
-    // （从未设置过的 App 走 defaultValue:YES，因此新装/升级后立即可用。）
-    BOOL explicitlyOff = ![self appEnabledForBundle:bundleId defaultValue:YES];
-    if (explicitlyOff) return NO;
-
-    // 尊重"文字复制过滤"黑名单
-    for (NSString *t in [self bundleListForKey:@"文字复制过滤"]) {
-        if ([bid isEqualToString:t] || [bid hasPrefix:[t stringByAppendingString:@"."]]) return NO;
-    }
-    return YES;
 }
 
 @end

@@ -312,8 +312,7 @@ static NSTimeInterval gLastFireTime = 0;
     // 只对 UILabel 排除按钮内的 titleLabel，避免吞掉按钮点击
     if ([view isKindOfClass:[UILabel class]] && [self isInControl:view]) return;
 
-    NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
-    if (![FTConfig isBundleAllowed:bundleId]) return;
+    if (![FTConfig processAllowed]) return;
 
     UIView *target = view;
 
@@ -338,6 +337,7 @@ static NSTimeInterval gLastFireTime = 0;
 
 + (void)handleLongPress:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
+    if (![FTConfig processAllowed]) return;
 
     NSTimeInterval now = CACurrentMediaTime();
     if (now - gLastFireTime < 0.6) return;
@@ -385,6 +385,8 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
 
 + (void)attachWindowLongPress:(UIWindow *)window {
     if (![window isKindOfClass:[UIWindow class]]) return;
+    // 当前 App 没开生效时，连旁听手势都不挂
+    if (![FTConfig processAllowed]) return;
 
     for (UIGestureRecognizer *g in window.gestureRecognizers) {
         if ([g.name isEqualToString:@"ft.window.longpress"]) return;
@@ -419,8 +421,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
     if (![FTConfig copyEnabled]) return;
     if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
 
-    NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
-    if (![FTConfig isBundleAllowed:bundleId]) return;
+    if (![FTConfig processAllowed]) return;
 
     UIWindow *window = (UIWindow *)g.view;
     if (![window isKindOfClass:[UIWindow class]]) return;
@@ -474,8 +475,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
     if (![FTConfig copyEnabled]) return;
     if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) return;
 
-    NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
-    if (![FTConfig isBundleAllowed:bundleId]) return;
+    if (![FTConfig processAllowed]) return;
 
     if (gPanel && gLastShownText && [gLastShownText isEqualToString:t] && gPanel.superview) {
         return;
@@ -494,8 +494,7 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
     if (![FTConfig popupEnabled]) return;
     if (CACurrentMediaTime() < gSuppressUntil) return;
 
-    NSString *bundleId = [NSBundle mainBundle].bundleIdentifier ?: @"";
-    if (![FTConfig isBundleAllowed:bundleId]) return;
+    if (![FTConfig processAllowed]) return;
 
     UIPasteboard *pb = [UIPasteboard generalPasteboard];
     if (pb.changeCount == gLastChangeCount) return;

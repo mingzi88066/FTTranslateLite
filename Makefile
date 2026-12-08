@@ -6,7 +6,7 @@ include $(THEOS)/makefiles/common.mk
 
 # ---- 主 tweak ----
 TWEAK_NAME = FTNavTranslate
-FTNavTranslate_FILES = Tweak.xm FTConfig.m FTEngine.m FTTranslator.m FTPanelView.m
+FTNavTranslate_FILES = Sources/Tweak.m FTConfig.m FTEngine.m FTTranslator.m FTPanelView.m
 FTNavTranslate_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
 FTNavTranslate_FRAMEWORKS = UIKit Foundation AVFoundation AudioToolbox
 include $(THEOS_MAKE_PATH)/tweak.mk
