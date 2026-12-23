@@ -80,6 +80,10 @@ jbroot 路径，并与真实系统路径一起取修改时间最新的那份（`
    再调 libprefs 的 `reloadSpecifiers`，后者会按 `Root.plist` 重新生成 specifier，
    把过滤结果整个换掉。现在过滤后只刷新表格（`reloadData`），不再走
    `reloadSpecifiers`；搜索框还加了取消按钮，输入前会保证应用列表已生成。
+5. **切到别的 App / 桌面再回设置页变空白**：回到前台时 libprefs 可能已经清空内部
+   specifier 缓存且不再走 `viewWillAppear`。`FTRootListController` 现在在
+   `UIApplicationDidBecomeActiveNotification` 和 `viewWillAppear` 时都把 `ftSpecifiers`
+   重新同步给 libprefs（KVC `specifiers`）并 `reloadData`，表格内容保持正常。
 
 ## 注意
 

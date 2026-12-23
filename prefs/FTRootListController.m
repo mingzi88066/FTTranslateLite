@@ -342,6 +342,21 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
     self.title = @"FT 翻译导航 Pro";
     [self buildBatchBarButton];
     [self setupSearchBar];
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(ft_didBecomeActive:)
+                                                 name:UIApplicationDidBecomeActiveNotification
+                                               object:nil];
+}
+
+- (void)ft_didBecomeActive:(NSNotification *)note {
+    (void)[self specifiers];
+    [self ft_syncSpecifiersToSuper];
+    [self ft_reloadTable];
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 // 自建 UISearchBar：不依赖 UISearchController 的 presentation 机制
@@ -435,6 +450,7 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
     [super viewWillAppear:animated];
     // 首次进入时生成并同步一份 specifier（开关状态也可能被外部改动）
     (void)[self specifiers];
+    [self ft_syncSpecifiersToSuper];
     if (self.currentQuery.length) {
         [self applySearchFilter];
     } else {
