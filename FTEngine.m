@@ -9,8 +9,10 @@
 static __weak FTPanelView *gPanel = nil;
 static NSString *gLastShownText = nil;
 static NSInteger gLastChangeCount = -1;
+static BOOL gPasteboardPrimed = NO;
 static NSTimeInterval gSuppressUntil = 0;
 static NSTimeInterval gLastFireTime = 0;
+static NSTimeInterval gActiveSince = 0;
 
 // SwiftUI 常把可访问文本放在 accessibilityElements 里（这些不是 UIView 子视图，
 // 只走 subviews 会全部漏掉），这里单独声明最小协议来读取。
@@ -587,6 +589,25 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
     gSuppressUntil = suppressed ? (CACurrentMediaTime() + 1.2) : 0;
 }
 
+// 记录当前剪贴板 changeCount 作为基线，不读取剪贴板内容。
+// 进程启动 / 回到前台时调用，避免把启动前就已存在的剪贴板内容当成一次新的复制。
++ (void)primePasteboard {
+    gLastChangeCount = [UIPasteboard generalPasteboard].changeCount;
+    gPasteboardPrimed = YES;
+}
+
++ (void)markActive {
+    gActiveSince = CACurrentMediaTime();
+    [self primePasteboard];
+}
+
++ (void)dismissPanel {
+    if (gPanel) {
+        [gPanel dismiss];
+        gPanel = nil;
+    }
+}
+
 + (void)showPanelForText:(NSString *)text {
     [self showPanelForText:text sourceLabel:nil];
 }
@@ -613,14 +634,30 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other 
 }
 
 + (void)handlePasteboardChange {
-    if (![FTConfig popupEnabled]) return;
-    if (CACurrentMediaTime() < gSuppressUntil) return;
-
-    if (![FTConfig processAllowed]) return;
+    // 只响应 App 已在前台时发生的剪贴板变化；
+    // 启动、从后台回来时把当前 changeCount 作为基线，不弹旧剪贴板内容。
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+        [self primePasteboard];
+        return;
+    }
 
     UIPasteboard *pb = [UIPasteboard generalPasteboard];
-    if (pb.changeCount == gLastChangeCount) return;
-    gLastChangeCount = pb.changeCount;
+    NSInteger changeCount = pb.changeCount;
+
+    if (!gPasteboardPrimed) {
+        gLastChangeCount = changeCount;
+        gPasteboardPrimed = YES;
+        return;
+    }
+    if (changeCount == gLastChangeCount) return;
+    gLastChangeCount = changeCount;
+
+    // 刚启动/刚回前台的一小段时间内不响应（App 启动时自己写剪贴板等）
+    if (gActiveSince <= 0 || CACurrentMediaTime() - gActiveSince < 0.8) return;
+
+    if (![FTConfig popupEnabled]) return;
+    if (CACurrentMediaTime() < gSuppressUntil) return;
+    if (![FTConfig processAllowed]) return;
 
     NSString *text = pb.string;
     if (!text.length || text.length > 4000) return;

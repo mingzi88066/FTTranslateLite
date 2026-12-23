@@ -55,24 +55,34 @@ jbroot 路径，并与真实系统路径一起取修改时间最新的那份（`
 `icli log syslog --seconds 14 --subsystem com.ft.navtranslate.pro --message-contains '<bundle id>'`
 可以看某个 App 里到底读到了什么、是否生效。
 
-`应用启用状态` 是一个 `bundle id -> 是否生效` 的字典，缺省视为开启。
+`应用启用状态` 是一个 `bundle id -> 是否生效` 的字典。表为空（全新安装）时默认全开；
+一旦表里已有记录，就按勾选白名单判断：只有值为 `true` 的 App 生效，未勾选/不在表里的进程
+（包括 icli 等非 App 进程）一律不生效。
 
-## 已修的两个问题（v2.8.0）
+## 已修的问题
 
-1. **关掉生效的 App 仍然弹翻译框**：原来 App 开关是用 `CFPreferencesCopyAppValue`
+1. **关掉生效的 App / 未勾选的进程仍然弹翻译框**：原来 App 开关是用 `CFPreferencesCopyAppValue`
    读的，它在某些进程里读不到别的域，结果整张表为空 → 每个 App 都按「默认开启」
    处理。现在 `FTConfig` 直接读上面那个 plist（带文件修改时间缓存），
-   `CFPreferences` 只在读不到文件时兜底；并且所有入口（长按、窗口旁听、剪贴板、
-   编辑菜单、UILabel 替换）统一走 `+[FTConfig processAllowed]`，没开的 App
-   连手势都不挂；桌面（SpringBoard）不再弹框。
+   `CFPreferences` 只在读不到文件时兜底；已配置状态表后按勾选白名单判断。
+   `Sources/Tweak.m` 的构造函数在打完 `ApelinLoaded` 标记后立刻检查
+   `+[FTConfig processAllowed]`，未生效的进程不再安装任何钩子/监听器（完全不生效、不弹框）；
+   设置关掉生效时也会关闭已显示的弹窗。桌面（SpringBoard）同样不生效。
    旧的 `migrateClearAllOffIfNeeded`（检测到「全部关闭」就把整张表清空）已停用，
    它会把用户主动点的关闭悄悄撤销。
-2. **设置里搜索 App 没效果**：`applySearchFilter` 原来是先写好 `_specifiers`
+2. **刚打开 App 就弹框**：根因是 `UIPasteboardChangedNotification` 在启动/激活时把剪贴板里
+   已有的内容当成一次新复制。现在 `FTEngine` 在进程启动、回到前台、进入后台时只记录
+   `changeCount` 基线（不读剪贴板内容），只响应 App 处于前台且激活满 0.8 秒后发生的
+   剪贴板变化；启动时不再误弹框。
+3. **弹框默认位置**：`FTPanelView` 的 `show` 改为按当前窗口 `safeAreaInsets.top + 12`
+   定位到屏幕上半部分，不遮挡状态栏和灵动岛；拖动边界也限制在安全区内。
+4. **设置里搜索 App 没效果**：`applySearchFilter` 原来是先写好 `_specifiers`
    再调 libprefs 的 `reloadSpecifiers`，后者会按 `Root.plist` 重新生成 specifier，
    把过滤结果整个换掉。现在过滤后只刷新表格（`reloadData`），不再走
    `reloadSpecifiers`；搜索框还加了取消按钮，输入前会保证应用列表已生成。
 
 ## 注意
+
 
 - 仓库里的 `Makefile` / `.github/workflows/build.yml` 仍然是 Theos 构建（CI 用），
   所以 `Makefile` 的文件列表也已经指向 `Sources/Tweak.m`，别再加 Logos 语法。

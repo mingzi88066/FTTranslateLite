@@ -210,7 +210,17 @@ static NSTimeInterval gPrefsCacheMtime = -1;
 
 + (BOOL)appEnabledForBundle:(NSString *)bundleId defaultValue:(BOOL)def {
     if (!bundleId.length) return def;
-    id v = [self appStates][bundleId];
+    NSDictionary *states = [self appStates];
+    id v = states[bundleId];
+    if (!v) {
+        for (NSString *key in states) {
+            if ([key isKindOfClass:[NSString class]] &&
+                [key caseInsensitiveCompare:bundleId] == NSOrderedSame) {
+                v = states[key];
+                break;
+            }
+        }
+    }
     if (!v) return def;
     if ([v isKindOfClass:[NSNumber class]]) return [v boolValue];
     if ([v isKindOfClass:[NSString class]]) return [v boolValue];
@@ -239,9 +249,11 @@ static NSTimeInterval gPrefsCacheMtime = -1;
 
     NSString *bid = bundleId.lowercaseString;
 
-    // 默认全开：装上即用。只有应用列表里被显式关闭的 App 才不生效。
-    BOOL explicitlyOff = ![self appEnabledForBundle:bundleId defaultValue:YES];
-    if (explicitlyOff) return NO;
+    // 已配置过「应用启用状态」时按勾选白名单判断：不在表里 / 被关闭的 App 一律不生效；
+    // 只有全新安装、表还是空的时候才默认全开（装上即用）。
+    NSDictionary *states = [self appStates];
+    BOOL defaultOn = (states.count == 0);
+    if (![self appEnabledForBundle:bundleId defaultValue:defaultOn]) return NO;
 
     // 尊重"文字复制过滤"黑名单
     for (NSString *t in [self bundleListForKey:@"文字复制过滤"]) {

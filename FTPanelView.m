@@ -221,11 +221,12 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
     [g setTranslation:CGPointZero inView:self.superview];
 
     if (g.state == UIGestureRecognizerStateEnded) {
-        // 控制在屏幕内
+        // 控制在屏幕内，且不进入状态栏/灵动岛安全区
         CGRect superBounds = self.superview.bounds;
+        CGFloat safeTop = self.superview.safeAreaInsets.top;
         CGRect f = self.frame;
         CGFloat minX = f.size.width / 2, maxX = superBounds.size.width - f.size.width / 2;
-        CGFloat minY = f.size.height / 2, maxY = superBounds.size.height - f.size.height / 2;
+        CGFloat minY = safeTop + f.size.height / 2, maxY = superBounds.size.height - f.size.height / 2;
         self.center = CGPointMake(MIN(MAX(self.center.x, minX), MAX(minX, maxX)),
                                   MIN(MAX(self.center.y, minY), MAX(minY, maxY)));
     }
@@ -243,6 +244,17 @@ static UIColor *FTHexColor(uint32_t rgb, CGFloat alpha) {
 - (void)show {
     UIWindow *window = [self.class keyWindow];
     if (!window) return;
+
+    // 默认放在屏幕上半部分，并落在窗口安全区之下（避开状态栏与灵动岛）
+    CGRect wb = window.bounds;
+    CGFloat top = window.safeAreaInsets.top;
+    CGFloat margin = 12.0;
+    CGFloat pw = self.bounds.size.width;
+    CGFloat ph = self.bounds.size.height;
+    CGFloat x = (wb.size.width - pw) / 2.0;
+    CGFloat y = top + margin;
+    if (y + ph > wb.size.height) y = MAX(top + margin, wb.size.height - ph - margin);
+    self.frame = CGRectMake(x, y, pw, ph);
 
     // 背景捕获层：轻点弹窗外任意位置即隐藏
     _backdrop = [[UIView alloc] initWithFrame:window.bounds];

@@ -250,11 +250,12 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
     }
 
     PSSpecifier *group = [PSSpecifier groupSpecifierWithName:
-        [NSString stringWithFormat:@"生效应用（%lu）· 开=生效 关=不生效 · 默认全开",
+        [NSString stringWithFormat:@"生效应用（%lu）· 开=生效 关=不生效 · 仅勾选生效",
          (unsigned long)sorted.count]];
     self.appGroupSpec = @[group];
 
     NSMutableArray *appSpecs = [NSMutableArray array];
+    BOOL defaultOn = ([self loadStates].count == 0);
     for (NSDictionary *app in sorted) {
         PSSpecifier *spec = [PSSpecifier preferenceSpecifierNamed:app[@"name"]
                                                            target:self
@@ -264,7 +265,7 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
                                                              cell:PSSwitchCell
                                                              edit:nil];
         [spec setProperty:app[@"id"] forKey:@"key"];
-        [spec setProperty:@YES forKey:@"default"];
+        [spec setProperty:@(defaultOn) forKey:@"default"];
         [spec setProperty:@YES forKey:@"ftAppSwitch"];
         [appSpecs addObject:spec];
     }
@@ -454,10 +455,10 @@ static NSArray<NSDictionary<NSString *, id> *> *FTEnumAppsViaDirent(NSMutableArr
     if ([[specifier propertyForKey:@"ftAppSwitch"] boolValue]) {
         NSDictionary *states = [self loadStates];
         id v = states[[specifier propertyForKey:@"key"]];
-        if (!v) return @YES; // 默认开启
+        if (!v) return @(states.count == 0); // 空表=默认全开；已配置则未勾选为关
         if ([v isKindOfClass:[NSNumber class]]) return v;
         if ([v isKindOfClass:[NSString class]]) return @([v boolValue]);
-        return @YES;
+        return @(states.count == 0);
     }
     return [super readPreferenceValue:specifier];
 }

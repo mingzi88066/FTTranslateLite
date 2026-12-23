@@ -208,7 +208,11 @@ static void FTSettingsChanged(CFNotificationCenterRef center, void *observer,
                               CFDictionaryRef userInfo) {
     [FTConfig invalidateCache];
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (FTActive()) [FTEngine installWindowLongPress];
+        if (FTActive()) {
+            [FTEngine installWindowLongPress];
+        } else {
+            [FTEngine dismissPanel];
+        }
     });
 }
 
@@ -237,6 +241,13 @@ __attribute__((constructor)) static void FTTweakInitialize(void) {
         // 确认加载用的一行：apelin_package_confirm_loaded 认这行和这个 build id
         os_log(FTLog(), "ApelinLoaded %{public}s in %{public}s", APELIN_BUILD_ID, getprogname());
         FTLogDiagnostics();
+
+        // 目标进程判断：只有被勾选生效的 App 才安装钩子/监听器；
+        // 其余 App（开关关闭、桌面等）只留下加载标记，不做任何事、不弹框。
+        if (!FTActive()) return;
+
+        // 进程启动时先记录剪贴板基线，避免启动时把旧剪贴板内容当成复制而弹框
+        [FTEngine primePasteboard];
 
         Class uiLabel = objc_getClass("UILabel");
         Class uiWindow = objc_getClass("UIWindow");
@@ -315,13 +326,21 @@ __attribute__((constructor)) static void FTTweakInitialize(void) {
                                                          object:nil
                                                           queue:[NSOperationQueue mainQueue]
                                                      usingBlock:^(NSNotification *note) {
+            [FTEngine primePasteboard];
             [FTEngine installWindowLongPress];
         }];
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
                                                          object:nil
                                                           queue:[NSOperationQueue mainQueue]
                                                      usingBlock:^(NSNotification *note) {
+            [FTEngine markActive];
             [FTEngine installWindowLongPress];
+        }];
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification
+                                                         object:nil
+                                                          queue:[NSOperationQueue mainQueue]
+                                                     usingBlock:^(NSNotification *note) {
+            [FTEngine primePasteboard];
         }];
 
         // 设置变化后立刻按新开关生效（开启时补挂手势，关闭时后续调用直接返回）
