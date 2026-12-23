@@ -114,9 +114,9 @@ cat > "$bundle/Info.plist" <<'PLIST'
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.8.0</string>
+	<string>2.9.0</string>
 	<key>CFBundleVersion</key>
-	<string>2.8.0</string>
+	<string>2.9.0</string>
 </dict>
 </plist>
 PLIST
